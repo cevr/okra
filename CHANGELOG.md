@@ -1,5 +1,11 @@
 # @cvr/okra
 
+## 0.15.0
+
+### Minor Changes
+
+- [#31](https://github.com/cevr/okra/pull/31) [`29159f3`](https://github.com/cevr/okra/commit/29159f33e52c60a1d094ba638d5dae04313cf826) Thanks [@cevr](https://github.com/cevr)! - `okra image --antigravity` generates through Antigravity (`agy`) on the Google AI plan: one sandboxed print-mode turn whose only allowed act is its image tool, the JPEG copied to the asked path and the conversation deleted.
+
 ## 0.14.0
 
 ### Minor Changes
