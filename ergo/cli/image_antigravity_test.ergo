@@ -1,0 +1,170 @@
+import exec
+import fs
+import fstest
+import io
+import okraport/image
+import okraport/imageagy
+import os
+import strings
+
+// okra image --antigravity against a fake agy: exec.Script replays the
+// `agy --print … --output-format json` answer for the exact argument list
+// okra sends, and the brain folder agy writes is seeded in fstest.Memory.
+
+type agyProcess { Home string }
+func Args(p agyProcess) []string                     { []string{} }
+func Getenv(p agyProcess, key string) Option[string] { if key == "HOME" { Some[string]{Value: p.Home} } else { None } }
+func Getwd(p agyProcess) string fails os.NoWorkdir   { "/work" }
+
+let agyHome = "/home/u"
+let agyConversation = "acdd344f-5d9f-4d6e-8765-5b77bae42812"
+let agyJPEG = "\xff\xd8\xff\xe0 okra fixture jpeg"
+let agyPrompt = "a red paper boat"
+let agySubagent = "527f51a3-829f-4345-9608-6b01fff8f145"
+
+type ran { Result string, Stdout string, Stderr string }
+
+func agyRequest(refs []string) imageagy.Request {
+	imageagy.Request{Prompt: agyPrompt, Size: "auto", Refs: refs, Model: None, Home: agyHome, Dir: agyHome + "/.okra/image/antigravity"}
+}
+func agyCommand(out string, format string, refs []string) image.Command {
+	image.Command{Prompt: Some[string]{Value: agyPrompt}, Model: None, Out: Some[string]{Value: out}, Size: "auto", Format: format, Quality: None, Background: None, Count: None, Refs: refs, Edit: false, Mask: None, Fidelity: None, Antigravity: true}
+}
+func agyAnswer(status string, denied []string) string {
+	let mut items = []string{}
+	for d in denied { items = items.Append("{\"action\":\"command\",\"display_name\":\"" + d + "\"}") }
+	"{\"conversation_id\":\"" + agyConversation + "\",\"status\":\"" + status + "\",\"response\":\"DONE\",\"num_turns\":1,\"denied_actions\":[" + strings.Join(items, ",") + "]}\n"
+}
+func agyRun(refs []string, result exec.Result) Map[string, exec.Result] {
+	let mut results = Map[string, exec.Result]{}
+	results[exec.Key(exec.New("agy", imageagy.Args(agyRequest(refs))))] = result
+	results[exec.Key(exec.New("agy", imageagy.CleanArgs(agyConversation)))] = exec.Result{Status: 0, Stdout: "Deleted 1 conversation(s)\n", Stderr: ""}
+	results[exec.Key(exec.New("agy", imageagy.CleanArgs(agySubagent)))] = exec.Result{Status: 0, Stdout: "Deleted 1 conversation(s)\n", Stderr: ""}
+	results
+}
+func seed(m fstest.Memory, path string, text string) {
+	m.MkdirAll(path[:strings.LastIndex(path, "/")]) catch {
+	case _:
+	}
+	m.WriteFile(path, text) catch {
+	case _:
+	}
+}
+func brainFolder() string { imageagy.Brain(agyHome, agyConversation) }
+// seedBrain lays out what agy leaves: subfolders, and the images given.
+func seedBrain(m fstest.Memory, images []string) {
+	seed(m, brainFolder()+"/.system_generated/steps/1/output.txt", "log")
+	seed(m, brainFolder()+"/.system_generated/subagents/"+agySubagent+".json", "{}")
+	seed(m, imageagy.Brain(agyHome, agySubagent)+"/.system_generated/logs/transcript.jsonl", "log")
+	seed(m, agyHome+"/.gemini/antigravity-cli/brain/f837f9fc-c2bc-4eda-a693-ac0e8535e06b/boat_1.jpg", "another conversation")
+	m.MkdirAll(brainFolder() + "/scratch") catch {
+	case _:
+	}
+	for name in images { seed(m, brainFolder()+"/"+name, agyJPEG+name) }
+}
+func gone(m fstest.Memory, path string) bool {
+	let _ = m.Stat(path) catch {
+	case fs.NotFound:
+		return true
+	case _:
+		return false
+	}
+	false
+}
+func attemptAgy(c image.Command) string needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | exec.Runner {
+	RunAntigravity(c, agyPrompt) catch {
+	case image.Failed as f:
+		return f.Code + " " + f.Message
+	}
+	"ok"
+}
+func driveAgy(c image.Command, results Map[string, exec.Result], m fstest.Memory) ran {
+	let out = io.NewRecorder()
+	let errs = io.NewRecorder()
+	let result = with context { fs.Files: m, fs.Writes: m, os.Process: agyProcess{Home: agyHome}, io.Stdout: out, io.Stderr: errs, exec.Runner: exec.Script{Results: results} } { attemptAgy(c) }
+	ran{Result: result, Stdout: out.Text(), Stderr: errs.Text()}
+}
+
+// Mutants: newest-image-ignored (the first image wins), copy-skipped,
+// brain-kept (Forget dropped), subagent-kept, other-conversation-removed.
+test AntigravitySavesTheImageAtTheAskedPath {
+	let m = fstest.NewMemory()
+	seedBrain(m, []string{"boat_1796842224201.jpg", "boat_1796842224999.jpg"})
+	let r = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), agyRun([]string{}, exec.Result{Status: 0, Stdout: agyAnswer("SUCCESS", []string{}), Stderr: ""}), m)
+	assert r.Result == "ok"
+	assert r.Stdout == "/out/live.jpg\n"
+	let saved = m.ReadFile("/out/live.jpg") catch {
+	case _:
+		""
+	}
+	assert saved == agyJPEG+"boat_1796842224999.jpg"
+	assert strings.Contains(r.Stderr, "via Antigravity")
+	assert gone(m, brainFolder())
+	assert gone(m, imageagy.Brain(agyHome, agySubagent))
+	assert !gone(m, agyHome+"/.gemini/antigravity-cli/brain/f837f9fc-c2bc-4eda-a693-ac0e8535e06b/boat_1.jpg")
+}
+
+// Mutants: no-image-succeeds (an empty brain folder is not a failure).
+test AntigravityTurnWithNoImageIsNoImage {
+	let m = fstest.NewMemory()
+	seedBrain(m, []string{})
+	let r = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), agyRun([]string{}, exec.Result{Status: 0, Stdout: agyAnswer("SUCCESS", []string{}), Stderr: ""}), m)
+	assert strings.HasPrefix(r.Result, "NO_IMAGE ")
+	assert r.Stdout == ""
+	assert gone(m, "/out/live.jpg")
+	assert gone(m, brainFolder())
+}
+
+// The turn's other tool calls are refused (agy's denied_actions) and the
+// run still ends: with the image when one was made, NO_IMAGE when not.
+// Mutants: skip-permissions (--dangerously-skip-permissions or a --mode
+// that approves edits sent), sandbox-dropped.
+test AntigravityRefusesOtherToolsAndStillEnds {
+	let args = imageagy.Args(agyRequest([]string{}))
+	let mut sandbox = false
+	for a in args {
+		assert a != "--dangerously-skip-permissions" && a != "--mode"
+		if a == "--sandbox" { sandbox = true }
+	}
+	assert sandbox
+	let m = fstest.NewMemory()
+	seedBrain(m, []string{"boat_1796842224201.jpg"})
+	let r = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), agyRun([]string{}, exec.Result{Status: 0, Stdout: agyAnswer("SUCCESS", []string{"Bash", "Edit"}), Stderr: ""}), m)
+	assert r.Result == "ok"
+	assert strings.Contains(r.Stderr, "refused: Bash, Edit")
+	let none = fstest.NewMemory()
+	seedBrain(none, []string{})
+	let n = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), agyRun([]string{}, exec.Result{Status: 0, Stdout: agyAnswer("SUCCESS", []string{"Bash"}), Stderr: ""}), none)
+	assert strings.HasPrefix(n.Result, "NO_IMAGE ") && strings.Contains(n.Result, "Refused tool calls: Bash")
+	assert gone(none, brainFolder())
+}
+
+// Mutants: missing-agy-generic (NotFound not mapped to AUTH_MISSING),
+// signed-out-generic.
+test AntigravityMissingOrSignedOutIsAuthMissing {
+	let missing = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), Map[string, exec.Result]{}, fstest.NewMemory())
+	assert strings.HasPrefix(missing.Result, "AUTH_MISSING ") && strings.Contains(missing.Result, "not on PATH")
+	let out = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), agyRun([]string{}, exec.Result{Status: 1, Stdout: "", Stderr: "Error: not logged in. Run agy to log in with Google.\n"}), fstest.NewMemory())
+	assert strings.HasPrefix(out.Result, "AUTH_MISSING ")
+	let broken = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{}), agyRun([]string{}, exec.Result{Status: 0, Stdout: agyAnswer("ERROR", []string{}), Stderr: "quota exhausted"}), fstest.NewMemory())
+	assert strings.HasPrefix(broken.Result, "GENERATION_FAILED ")
+}
+
+// References reach generate_image as absolute ImagePaths with their folder
+// added to the sandbox; formats okra cannot give are refused before agy runs.
+test AntigravityReferencesAndFormats {
+	let m = fstest.NewMemory()
+	seed(m, "/work/ref.png", "\x89PNG\r\n\x1a\nref")
+	seedBrain(m, []string{"boat_1796842224201.jpg"})
+	let args = imageagy.Args(agyRequest([]string{"/work/ref.png"}))
+	assert strings.Contains(args[1], "(ImagePaths): /work/ref.png")
+	assert strings.Contains(strings.Join(args, " "), "--add-dir /work")
+	let r = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{"ref.png"}), agyRun([]string{"/work/ref.png"}, exec.Result{Status: 0, Stdout: agyAnswer("SUCCESS", []string{}), Stderr: ""}), m)
+	assert r.Result == "ok"
+	let png = driveAgy(agyCommand("/out/live.png", "jpeg", []string{}), Map[string, exec.Result]{}, fstest.NewMemory())
+	assert strings.HasPrefix(png.Result, "INVALID_INPUT ")
+	let webp = driveAgy(agyCommand("/out/live.jpg", "webp", []string{}), Map[string, exec.Result]{}, fstest.NewMemory())
+	assert strings.HasPrefix(webp.Result, "INVALID_INPUT ")
+	let many = driveAgy(agyCommand("/out/live.jpg", "jpeg", []string{"a.png", "b.png", "c.png", "d.png"}), Map[string, exec.Result]{}, fstest.NewMemory())
+	assert strings.HasPrefix(many.Result, "INVALID_INPUT ")
+}

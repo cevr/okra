@@ -1,0 +1,283 @@
+import exec
+import filepath
+import fs
+import json
+import okraport/image
+import okraport/jsview
+import strconv
+import strings
+
+// imageagy is the Antigravity route of okra image: one `agy --print` turn
+// on the signed-in Google AI plan, whose only allowed act is Antigravity's
+// own image tool (generate_image, which the agent may reach through its
+// image-generator subagent). Print mode, not ACP (`agy acp`), was chosen by
+// prototype on 2026-12-09: over ACP the image tool runs as an
+// invoke_subagent call whose tool_call_update carries no output, no path
+// and no image content, so the protocol gives okra nothing the print
+// mode's conversation_id does not; both leave the image only in
+// ~/.gemini/antigravity-cli/brain/<conversation id>/.
+//
+// The turn runs in agy's default mode with --sandbox: a shell command or a
+// file edit needs an approval that print mode cannot give, so agy refuses
+// it and reports it under denied_actions, and the turn still ends.
+
+type Request {
+	Prompt string,
+	Size   string,
+	// Refs are absolute paths, passed to generate_image as ImagePaths.
+	Refs []string,
+	// Model is agy's agent model (agy models), not an image model.
+	Model Option[string],
+	Home  string,
+	// Dir is the empty folder agy runs in.
+	Dir string,
+}
+type Made { Data string, Media string, Denied []string }
+
+let Program = "agy"
+// MaxRefs is generate_image's limit on ImagePaths (its schema's maxItems).
+let MaxRefs = 3
+
+func Instruction(r Request) string {
+	let mut text = "Generate one image with your image generation tool (generate_image, or the image-generator subagent when that is how you reach it). Do nothing else: no shell command, no file edit, no web request."
+	if len(r.Refs) > 0 { text = text + " Give the image tool these files as reference images (ImagePaths): " + strings.Join(r.Refs, ", ") + "." }
+	text + " When the image is saved, answer DONE.\n\nImage prompt:\n" + r.Prompt + image.SizeHint(r.Size)
+}
+
+// Args never name --mode or --dangerously-skip-permissions: the default
+// mode asks before edits and commands, and print mode refuses each ask.
+func Args(r Request) []string {
+	let mut args = []string{"--print", Instruction(r), "--output-format", "json", "--sandbox", "--disable-slash-commands", "--print-timeout", "600s"}
+	match r.Model {
+	case None:
+	case Some[string] as m:
+		args = args.Append("--model")
+		args = args.Append(m.Value)
+	}
+	let mut dirs = []string{}
+	for ref in r.Refs {
+		let d = filepath.Dir(ref)
+		let mut seen = false
+		for x in dirs { if x == d { seen = true } }
+		if !seen { dirs = dirs.Append(d) }
+	}
+	for d in dirs {
+		args = args.Append("--add-dir")
+		args = args.Append(d)
+	}
+	args
+}
+
+func CleanArgs(id string) []string { []string{"conversations", "clean", "--yes", id} }
+
+func Brain(home string, id string) string { home + "/.gemini/antigravity-cli/brain/" + id }
+
+// conversationID holds an id okra may delete by: hex digits and dashes
+// only, so it names one folder under brain and nothing else.
+func conversationID(id string) bool {
+	if len(id) < 8 || len(id) > 64 { return false }
+	for c in id { if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '-') { return false } }
+	true
+}
+
+type answer { Conversation string, Status string, Response string, Denied []string }
+
+func parse(text string) answer fails jsview.Invalid {
+	let at = strings.Index(text, "{")
+	if at < 0 { return jsview.Invalid }
+	let v = try jsview.Parse(text[at:])
+	let mut denied = []string{}
+	match try jsview.Member(v, "denied_actions") {
+	case None:
+	case Some[json.Value] as d:
+		match d.Value {
+		case json.Null:
+		case other:
+			for item in try jsview.Items(other) {
+				let name = match try jsview.OptionalText(item, "display_name") {
+				case Some[string] as n:
+					n.Value
+				case None:
+					match try jsview.OptionalText(item, "action") {
+					case Some[string] as a:
+						a.Value
+					case None:
+						"unknown"
+					}
+				}
+				denied = denied.Append(name)
+			}
+		}
+	}
+	let response = match try jsview.OptionalText(v, "response") {
+	case Some[string] as s:
+		s.Value
+	case None:
+		""
+	}
+	answer{Conversation: try jsview.Text(try jsview.Required(v, "conversation_id")), Status: try jsview.Text(try jsview.Required(v, "status")), Response: response, Denied: denied}
+}
+
+func signedOut(text string) bool {
+	let t = strings.ToLower(text)
+	for marker in []string{"not logged in", "not signed in", "log in", "login", "sign in", "unauthenticated", "unauthorized", "credential", "oauth"} {
+		if strings.Contains(t, marker) { return true }
+	}
+	false
+}
+
+func detail(text string) string {
+	let t = strings.TrimSpace(text)
+	if t == "" { "no output" } else { if len(t) > 300 { t[:300] } else { t } }
+}
+
+func failure(code string, message string) image.Failed { image.Failed{Code: code, Message: message} }
+
+func failed(status int, text string) image.Failed {
+	if signedOut(text) { return failure("AUTH_MISSING", "Antigravity is not signed in (agy: "+detail(text)+"). Run `agy` once and sign in with Google.") }
+	failure("GENERATION_FAILED", "Antigravity failed (agy exit \(status)): "+detail(text))
+}
+
+// Sniff is the format of image bytes: jpeg, png, webp, gif, or "".
+func Sniff(b string) string {
+	if len(b) >= 3 && int(b[0]) == 255 && int(b[1]) == 216 && int(b[2]) == 255 { return "jpeg" }
+	if len(b) >= 8 && int(b[0]) == 137 && b[1:4] == "PNG" { return "png" }
+	if len(b) >= 12 && b[:4] == "RIFF" && b[8:12] == "WEBP" { return "webp" }
+	if len(b) >= 6 && (b[:6] == "GIF87a" || b[:6] == "GIF89a") { return "gif" }
+	""
+}
+
+// stamp is the milliseconds generate_image puts before the extension
+// (boat_1796842224201.jpg); -1 when there are none.
+func stamp(name string) int {
+	let dot = strings.LastIndex(name, ".")
+	let under = strings.LastIndex(name, "_")
+	if dot < 0 || under < 0 || under > dot { return -1 }
+	strconv.Atoi(name[under+1 : dot]) catch {
+	case _:
+		-1
+	}
+}
+
+// newest is the last image generate_image saved at the top of the
+// conversation's brain folder; uploads and scratch live in subfolders.
+func newest(dir string) Option[string] needs fs.Files {
+	let names = fs.Files.ReadDir(dir) catch {
+	case _:
+		return None
+	}
+	let mut best Option[string] = None
+	let mut bestStamp = -2
+	for name in names {
+		if image.Media(name) == None { continue }
+		let info = fs.Files.Stat(dir + "/" + name) catch {
+		case _:
+			continue
+		}
+		if info.Dir { continue }
+		let s = stamp(name)
+		if s >= bestStamp {
+			best = Some[string]{Value: dir + "/" + name}
+			bestStamp = s
+		}
+	}
+	best
+}
+
+// removeTree removes path and what is under it. Remove takes a file, a
+// link (never what it points at) or an empty folder; only a folder that
+// is not empty is read and emptied first.
+func removeTree(path string) needs fs.Files | fs.Writes {
+	fs.Writes.Remove(path) catch {
+	case fs.NotFound:
+		return
+	case _:
+		let names = fs.Files.ReadDir(path) catch {
+		case _:
+			return
+		}
+		for name in names { removeTree(path + "/" + name) }
+		fs.Writes.Remove(path) catch {
+		case _:
+		}
+	}
+}
+
+// Subagents are the conversations the turn started: the image-generator
+// subagent's id is the name of a file under its parent's
+// .system_generated/subagents (live run, 2026-12-09).
+func Subagents(home string, id string) []string needs fs.Files {
+	let names = fs.Files.ReadDir(Brain(home, id) + "/.system_generated/subagents") catch {
+	case _:
+		return []string{}
+	}
+	let mut out = []string{}
+	for name in names {
+		if !strings.HasSuffix(name, ".json") { continue }
+		let sub = name[:len(name)-5]
+		if conversationID(sub) && sub != id { out = out.Append(sub) }
+	}
+	out
+}
+
+// Forget deletes the conversation okra started and the subagent
+// conversations it started: agy's saved conversations and their brain
+// folders. Nothing else is touched.
+func Forget(r Request, id string) needs exec.Runner | fs.Files | fs.Writes {
+	if !conversationID(id) || r.Home == "" { return }
+	let mut ids = Subagents(r.Home, id)
+	ids = ids.Append(id)
+	for each in ids {
+		let _ = exec.Runner.Run(exec.WithDir(exec.New(Program, CleanArgs(each)), r.Dir)) catch {
+		case _:
+			exec.Result{Status: 1, Stdout: "", Stderr: ""}
+		}
+		removeTree(Brain(r.Home, each))
+	}
+}
+
+func collect(r Request, result exec.Result, a answer) Made fails image.Failed needs fs.Files {
+	if a.Status != "SUCCESS" || result.Status != 0 {
+		return failed(result.Status, "status "+a.Status+": "+a.Response+" "+result.Stderr)
+	}
+	let path = match newest(Brain(r.Home, a.Conversation)) {
+	case Some[string] as p:
+		p.Value
+	case None:
+		let refused = if len(a.Denied) > 0 { " Refused tool calls: " + strings.Join(a.Denied, ", ") + "." } else { "" }
+		let said = if strings.TrimSpace(a.Response) == "" { "" } else { " Antigravity said: " + detail(a.Response) }
+		let _ = try image.Fail("NO_IMAGE", "Antigravity made no image."+refused+said+" Try rephrasing the prompt.")
+		return Made{Data: "", Media: "", Denied: a.Denied}
+	}
+	let data = fs.Files.ReadFile(path) catch {
+	case _:
+		let _ = try image.Fail("NO_IMAGE", "Cannot read the image Antigravity saved at "+path)
+		return Made{Data: "", Media: "", Denied: a.Denied}
+	}
+	Made{Data: data, Media: Sniff(data), Denied: a.Denied}
+}
+
+// Generate runs the turn, reads the image it saved and forgets the
+// conversation, whether the turn made an image or not.
+func Generate(r Request) Made fails image.Failed needs exec.Runner | fs.Files | fs.Writes {
+	if len(r.Refs) > MaxRefs { let _ = try image.Invalid("--antigravity takes at most \(MaxRefs) --ref images (generate_image's limit).") }
+	let result = exec.Runner.Run(exec.WithDir(exec.New(Program, Args(r)), r.Dir)) catch {
+	case exec.NotFound:
+		return failure("AUTH_MISSING", "Antigravity CLI `agy` is not on PATH. Install it, then run `agy` once and sign in with Google.")
+	case exec.Denied:
+		return failure("GENERATION_FAILED", "Cannot run agy: permission denied")
+	case exec.Failed as f:
+		return failure("GENERATION_FAILED", "Cannot run agy: "+f.Reason)
+	}
+	let a = parse(result.Stdout) catch {
+	case jsview.Invalid:
+		return failed(result.Status, result.Stdout+" "+result.Stderr)
+	}
+	let made = collect(r, result, a) catch {
+	case image.Failed as f:
+		Forget(r, a.Conversation)
+		return f
+	}
+	Forget(r, a.Conversation)
+	made
+}

@@ -6,7 +6,7 @@ AI agent orchestration toolkit. Seven subcommands:
 - **`okra counsel`** — Route prompts between Claude and Codex for second opinions
 - **`okra repo`** — Multi-registry source code cache for exploring external repos
 - **`okra skills`** — Manage AI agent skills from GitHub repos or local paths
-- **`okra image`** — Generate or edit images via codex or the OpenAI Images API
+- **`okra image`** — Generate or edit images via codex, Antigravity or the OpenAI Images API
 - **`okra keys`** — Manage stored provider API keys
 - **`okra how`** — Print the embedded usage guide for any subcommand
 
@@ -51,6 +51,9 @@ okra skills rm my-skill                   # alias `rm` for remove
 
 # Generate through the ChatGPT subscription (the Codex backend picks the image model)
 okra image "an okra botanical illustration" -o okra.png
+
+# Generate through Antigravity on the Google AI plan (JPEG; needs agy signed in)
+okra image "an okra botanical illustration" --antigravity -o okra.jpg
 
 # Use the paid Images API explicitly
 okra image "a landscape" --model gpt-image-2.5-flare --quality max

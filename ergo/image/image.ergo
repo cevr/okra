@@ -6,7 +6,7 @@ type Failed { Code string, Message string }
 func Fail(code string, message string) string fails Failed { Failed{Code: code, Message: message} }
 func Invalid(message string) string fails Failed           { try Fail("INVALID_INPUT", message) }
 
-type Route = Codex{} | Generate{} | Edit{}
+type Route = Codex{} | Generate{} | Edit{} | Antigravity{}
 type Part { Data string, Media string }
 type Input {
 	Prompt     string,
@@ -33,6 +33,8 @@ type Command {
 	Edit       bool,
 	Mask       Option[string],
 	Fidelity   Option[string],
+	// Antigravity selects the agy route (--antigravity).
+	Antigravity bool,
 }
 let DefaultImageModel = "gpt-image-2.5-flare"
 let FallbackModel = "gpt-6-sol"
@@ -69,6 +71,24 @@ func Resolve(c Command, model string) Route fails Failed {
 	}
 	if c.Fidelity != None { let _ = try Invalid("--fidelity only applies when editing — pass --ref <path> to edit.") }
 	Generate
+}
+// ResolveAntigravity checks the flags of the Antigravity route.
+// generate_image saves JPEG and okra has no image converter, so the route
+// gives JPEG only; edit controls belong to the OpenAI Images API.
+func ResolveAntigravity(c Command) Route fails Failed {
+	if c.Edit || c.Mask != None || c.Fidelity != None { let _ = try Invalid("--" + flagName(c) + " needs an OpenAI image model — --antigravity takes --ref as reference images only.") }
+	if c.Format != "jpeg" { let _ = try Invalid("--antigravity gives JPEG images and okra has no image converter — use --format jpeg.") }
+	match c.Out {
+	case None:
+	case Some[string] as o:
+		match Media(o.Value) {
+		case Some[string] as m:
+			if m.Value != "image/jpeg" { let _ = try Invalid("--antigravity gives JPEG images and okra has no image converter — name the output .jpg, not " + o.Value + ".") }
+		case None:
+		}
+	}
+	if len(c.Refs) > 3 { let _ = try Invalid("--antigravity takes at most 3 --ref images (generate_image's limit).") }
+	Antigravity
 }
 func Media(path string) Option[string] {
 	let dot = strings.LastIndex(path, ".")
@@ -116,6 +136,8 @@ func Progress(route Route, input Input) string {
 		"OpenAI (" + input.Model + ")"
 	case Edit:
 		"OpenAI edit (" + input.Model + ")"
+	case Antigravity:
+		if input.Model == "" { "Antigravity" } else { "Antigravity (" + input.Model + ")" }
 	}
 	let mut note = ""
 	if len(input.Refs) > 0 { note = ", \(len(input.Refs)) " + (if editing { "source" } else { "ref" }) + (if len(input.Refs) > 1 { "s" } else { "" }) }

@@ -21,7 +21,7 @@ okra how <topic>      # print the full guide for one topic
 | `counsel`  | Route a prompt to the opposite local coding agent (Claude ↔ Codex)      |
 | `repo`     | Fetch, cache, and read external repos/packages (GitHub/npm/PyPI/Crates) |
 | `skills`   | Manage installed agent skills                                           |
-| `image`    | Generate or edit images (codex backend or OpenAI Images API)            |
+| `image`    | Generate or edit images (codex, Antigravity or OpenAI Images API)       |
 | `keys`     | Store and inspect provider API keys (`~/.okra/keys.json`)               |
 
 ## Workflow

@@ -1,0 +1,70 @@
+import exec
+import filepath
+import fs
+import io
+import okraport/image
+import okraport/imageagy
+import os
+import strings
+
+// absolute is path made absolute against the working directory: agy runs
+// in its own folder, so a relative --ref would name another file there.
+func absolute(path string) string fails image.Failed needs os.Process {
+	if filepath.IsAbs(path) { return filepath.Clean(path) }
+	let wd = os.Process.Getwd() catch {
+	case os.NoWorkdir as e:
+		return image.Failed{Code: "INVALID_INPUT", Message: "Cannot resolve " + path + ": " + e.Message}
+	}
+	filepath.Join([]string{wd, path})
+}
+
+func makeImageDir(dir string) fails image.Failed needs fs.Writes {
+	fs.Writes.MkdirAll(dir) catch {
+	case fs.Denied:
+		let _ = try image.Fail("WRITE_FAILED", "Cannot create "+dir+": PermissionDenied: FileSystem.makeDirectory ("+dir+")")
+	case fs.Failed as f:
+		let _ = try image.Fail("WRITE_FAILED", "Cannot create "+dir+": "+fileError(f.Reason)+": FileSystem.makeDirectory ("+dir+")")
+	}
+}
+
+// RunAntigravity is okra image --antigravity: one agy turn whose only act
+// is generate_image (imageagy), its JPEG copied to the asked path.
+func RunAntigravity(c image.Command, prompt string) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | exec.Runner {
+	let route = try image.ResolveAntigravity(c)
+	let home = match os.Process.Getenv("HOME") {
+	case Some[string] as h:
+		h.Value
+	case None:
+		""
+	}
+	if home == "" { let _ = try image.Fail("AUTH_MISSING", "HOME environment variable is not set") }
+	let mut refs = []string{}
+	let mut parts = []image.Part{}
+	for path in c.Refs {
+		let full = try absolute(path)
+		parts = parts.Append(try readImage(full, "--ref"))
+		refs = refs.Append(full)
+	}
+	if c.Quality != None || c.Background != None || c.Count != None { io.Stderr.Eprintln("Note: --quality/--background/--n apply only to OpenAI image models; ignored for Antigravity.") }
+	let model = match c.Model {
+	case Some[string] as m:
+		m.Value
+	case None:
+		""
+	}
+	io.Stderr.Eprintln(image.Progress(route, image.Input{Prompt: prompt, Model: model, Size: c.Size, Format: c.Format, Quality: None, Background: None, Count: None, Refs: parts, Mask: None, Fidelity: None}))
+	let work = filepath.Join([]string{home, ".okra", "image", "antigravity"})
+	try makeImageDir(work)
+	let made = try imageagy.Generate(imageagy.Request{Prompt: prompt, Size: c.Size, Refs: refs, Model: c.Model, Home: home, Dir: work})
+	if len(made.Denied) > 0 { io.Stderr.Eprintln("Note: Antigravity's other tool calls were refused: " + strings.Join(made.Denied, ", ") + ".") }
+	if made.Media != "jpeg" { let _ = try image.Fail("GENERATION_FAILED", "Antigravity returned "+(if made.Media == "" { "an unknown format" } else { made.Media })+", not the JPEG this route gives; okra has no image converter.") }
+	let out = match c.Out {
+	case Some[string] as o:
+		o.Value
+	case None:
+		try absolute(image.Slug(prompt) + ".jpg")
+	}
+	try makeImageDir(filepath.Dir(out))
+	try writeImage(out, made.Data)
+	io.Stdout.Println(out)
+}
