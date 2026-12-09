@@ -1,3 +1,4 @@
+import exec
 import flag
 import fs
 import http
@@ -14,7 +15,7 @@ let imagePromptArg = flag.OptionalArg("prompt", "Text description of the image t
 let imageOutFlag = flag.String("out", "", "Output file path").WithAlias("o").Repeated()
 let imageSizeFlag = flag.String("size", "auto", "Image size: auto or WIDTHxHEIGHT").Repeated()
 let imageFormatFlag = flag.Choice("format", "png", []string{"png", "webp", "jpeg"}, "Output image format").Repeated()
-let imageModelFlag = flag.String("model", "", "Codex model or OpenAI image model").Repeated()
+let imageModelFlag = flag.String("model", "", "Codex model, OpenAI image model, or agy agent model with --antigravity").Repeated()
 let imageQualityFlag = flag.Choice("quality", "auto", []string{"auto", "low", "medium", "high", "xhigh", "max"}, "Rendering quality").Repeated()
 let imageBackgroundFlag = flag.Choice("background", "auto", []string{"auto", "transparent", "opaque"}, "Background").Repeated()
 let imageCountFlag = flag.Int("n", 1, "Number of images").Repeated()
@@ -22,6 +23,7 @@ let imageRefFlag = flag.String("ref", "", "Reference image path (repeatable)").R
 let imageEditFlag = flag.Bool("edit", false, "Edit the source images (OpenAI only)").Repeated()
 let imageMaskFlag = flag.String("mask", "", "PNG mask path").Repeated()
 let imageFidelityFlag = flag.Choice("fidelity", "high", []string{"high", "low"}, "Edit fidelity").Repeated()
+let imageAntigravityFlag = flag.Bool("antigravity", false, "Generate through Antigravity (agy) on the Google AI plan; gives JPEG").Repeated()
 func defaultText(value Option[string], fallback string) string {
 	match value {
 	case None:
@@ -31,14 +33,16 @@ func defaultText(value Option[string], fallback string) string {
 	}
 }
 func imageCommand() flag.Command[Request] {
-	command("image", []flag.Flag{imageOutFlag, imageSizeFlag, imageFormatFlag, imageModelFlag, imageQualityFlag, imageBackgroundFlag, imageCountFlag, imageRefFlag, imageEditFlag, imageMaskFlag, imageFidelityFlag}, []flag.ArgSpec{imagePromptArg}, func(v flag.Values) Request fails flag.Invalid {
+	command("image", []flag.Flag{imageOutFlag, imageSizeFlag, imageFormatFlag, imageModelFlag, imageQualityFlag, imageBackgroundFlag, imageCountFlag, imageRefFlag, imageEditFlag, imageMaskFlag, imageFidelityFlag, imageAntigravityFlag}, []flag.ArgSpec{imagePromptArg}, func(v flag.Values) Request fails flag.Invalid {
 		let count = imageCountFlag.Get(v)
 		try once("n", len(count))
+		let antigravity = try enabled("antigravity", imageAntigravityFlag.Get(v))
 		Images{Command: image.Command{
-			Prompt:  imagePromptArg.Get(v), Model: try optionalText("model", imageModelFlag.Get(v)), Out: try optionalText("out", imageOutFlag.Get(v)),
-			Size:    defaultText(try optionalText("size", imageSizeFlag.Get(v)), "auto"), Format: defaultText(try optionalText("format", imageFormatFlag.Get(v)), "png"),
-			Quality: try optionalText("quality", imageQualityFlag.Get(v)), Background: try optionalText("background", imageBackgroundFlag.Get(v)), Count: if len(count) == 0 { None } else { Some[int]{Value: count[0]} },
-			Refs:    imageRefFlag.Get(v), Edit: try enabled("edit", imageEditFlag.Get(v)), Mask: try optionalText("mask", imageMaskFlag.Get(v)), Fidelity: try optionalText("fidelity", imageFidelityFlag.Get(v)),
+			Prompt:      imagePromptArg.Get(v), Model: try optionalText("model", imageModelFlag.Get(v)), Out: try optionalText("out", imageOutFlag.Get(v)),
+			Size:        defaultText(try optionalText("size", imageSizeFlag.Get(v)), "auto"), Format: defaultText(try optionalText("format", imageFormatFlag.Get(v)), if antigravity { "jpeg" } else { "png" }),
+			Quality:     try optionalText("quality", imageQualityFlag.Get(v)), Background: try optionalText("background", imageBackgroundFlag.Get(v)), Count: if len(count) == 0 { None } else { Some[int]{Value: count[0]} },
+			Refs:        imageRefFlag.Get(v), Edit: try enabled("edit", imageEditFlag.Get(v)), Mask: try optionalText("mask", imageMaskFlag.Get(v)), Fidelity: try optionalText("fidelity", imageFidelityFlag.Get(v)),
+			Antigravity: antigravity,
 		}}
 	})
 }
@@ -86,12 +90,16 @@ func warnSize(size string, data string) needs io.Stderr {
 		}
 	}
 }
-func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | http.Network | keys.Store | time.Clock | Scheduler | go.Foreign {
+func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | http.Network | keys.Store | time.Clock | Scheduler | exec.Runner | go.Foreign {
 	let prompt = match c.Prompt {
 	case Some[string] as p:
 		p.Value
 	case None:
 		try image.Invalid("Missing prompt. Usage: okra image \"<prompt>\" [-o out].")
+	}
+	if c.Antigravity {
+		try RunAntigravity(c, prompt)
+		return
 	}
 	let homeValue = os.Process.Getenv("HOME")
 	let home = defaultText(homeValue, "")
@@ -124,6 +132,9 @@ func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs f
 		let bytes = try imagehttp.Candidates(setup, input, models, home)
 		warnSize(c.Size, bytes)
 		[]string{bytes}
+	case image.Antigravity:
+		// Resolve never picks it: RunAntigravity owns that route.
+		[]string{}
 	}
 	let out = match c.Out {
 	case Some[string] as o:
