@@ -1,9 +1,30 @@
 import strings
 
 // Source is what `skills add` and a lock entry name: a GitHub repo (with an
-// optional ref and sub-path), one skill of a repo, a local folder, or a
-// search query. ParseSource is the only way to read one from text.
-type Source = GitHubRepo{Owner string, Repo string, Ref Option[string], Subpath Option[string]} | RepoSkill{Owner string, Repo string, Skill string} | LocalPath{Path string} | SearchQuery{Query string}
+// optional ref and sub-path), one skill of a repo, a local folder, a skill
+// file on a website, or a search query. ParseSource is the only way to read
+// one from text.
+type Source = GitHubRepo{Owner string, Repo string, Ref Option[string], Subpath Option[string]} | RepoSkill{Owner string, Repo string, Skill string} | LocalPath{Path string} | WebFile{URL string} | SearchQuery{Query string}
+
+// webURL is an http(s) URL with a host and no space or line end, on a host
+// other than github.com: a GitHub URL keeps the reference's reading.
+func webURL(input string) bool {
+	let mut rest = ""
+	for scheme in []string{"https://", "http://"} { if strings.HasPrefix(input, scheme) { rest = input[len(scheme):] } }
+	if rest == "" { return false }
+	for c in rest { if c == ' ' || c == '\t' || LineEnd(c) { return false } }
+	let mut host = rest
+	for _, sep in []string{"/", "?", "#"} {
+		let at = strings.Index(host, sep)
+		if at >= 0 { host = host[:at] }
+	}
+	let at = strings.LastIndex(host, "@")
+	if at >= 0 { host = host[at+1:] }
+	let colon = strings.Index(host, ":")
+	if colon >= 0 { host = host[:colon] }
+	host = strings.ToLower(host)
+	host != "" && host != "github.com" && host != "www.github.com"
+}
 
 func nameChar(c rune) bool {
 	(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-'
@@ -68,6 +89,7 @@ func ParseSource(input string) Source {
 			}
 		}
 	}
+	if webURL(input) { return WebFile{URL: input} }
 	match pair(input) {
 	case Some[[]string] as p:
 		let mut rest = p.Value[2]

@@ -32,7 +32,7 @@ func loadInstalled(setup SkillsSetup) installedIndex fails skills.Failed needs s
 }
 
 // Install is one planned install.
-type Install = FromRepo{Owner string, Repo string, SkillDir string, Ref Option[string], Source string} | FromFolder{Path string}
+type Install = FromRepo{Owner string, Repo string, SkillDir string, Ref Option[string], Source string} | FromFolder{Path string} | FromWeb{URL string, Skill webSkill}
 
 type plan { Display string, Install Install }
 
@@ -82,12 +82,22 @@ func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed
 	Added{Name: name, Source: "local:" + skills.CollapseHome(abs, setup.Home), SkillPath: "SKILL.md", Ref: None, Hash: skills.Hash(files)}
 }
 
+// installFromWeb writes the skill file fetched while planning: the
+// response was a skill file, so nothing is fetched twice.
+func installFromWeb(setup SkillsSetup, w FromWeb) Added needs fs.Files | fs.Writes | go.Foreign {
+	let files = webFiles(w.Skill.Content)
+	skillfile.Sync(setup.Dir, w.Skill.Name, files)
+	Added{Name: w.Skill.Name, Source: w.URL, SkillPath: "SKILL.md", Ref: None, Hash: skills.Hash(files)}
+}
+
 func runInstall(setup SkillsSetup, i Install) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign {
 	match i {
 	case FromRepo as r:
 		try installFromRepo(setup, r)
 	case FromFolder as f:
 		try installFromFolder(setup, f.Path)
+	case FromWeb as w:
+		installFromWeb(setup, w)
 	}
 }
 
@@ -220,6 +230,9 @@ func planSource(setup SkillsSetup, input string, have installedIndex) []plan fai
 		try planRepoSkill(setup, s.Owner, s.Repo, s.Skill)
 	case skills.LocalPath as l:
 		try planFolder(setup, l, have)
+	case skills.WebFile as w:
+		let skill = try FetchWebSkill(w.URL)
+		[]plan{plan{Display: skill.Name, Install: FromWeb{URL: w.URL, Skill: skill}}}
 	case skills.SearchQuery as q:
 		try planSearch(setup, q.Query)
 	}

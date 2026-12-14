@@ -21,11 +21,15 @@ export type SearchHit = {
 export const fixtureToken = "fixture-token-0000";
 const ghToken = "fixture-gh-token-0000";
 
+// A page a website serves at /web/<path>: a skill file, or anything else.
+export type Page = { body: string; type?: string; status?: number };
+
 export type World = {
   origin: string;
   bin: string;
   repos: Map<string, Repo>;
   search: Map<string, SearchHit[]>;
+  pages: Map<string, Page>;
   // Requests that carried a credential to a place it must not reach.
   leaks: string[];
   stop: () => void;
@@ -91,6 +95,7 @@ const notFound = () => json({ message: "Not Found" }, 404);
 export async function build(dir: string): Promise<World> {
   const repos = new Map<string, Repo>();
   const search = new Map<string, SearchHit[]>();
+  const pages = new Map<string, Page>();
   const leaks: string[] = [];
 
   function api(request: Request, rest: string, url: URL): Response {
@@ -194,6 +199,16 @@ export async function build(dir: string): Promise<World> {
       }
       if (path.startsWith("/api/")) return api(request, path.slice(5), url);
       if (path.startsWith("/raw/")) return raw(request, path.slice(5));
+      if (path.startsWith("/web/")) {
+        if (request.headers.has("authorization"))
+          leaks.push(`credential sent to a website: ${path}`);
+        const page = pages.get(path.slice(5));
+        if (!page) return new Response("Not Found", { status: 404 });
+        return new Response(page.body, {
+          status: page.status ?? 200,
+          headers: { "content-type": page.type ?? "text/markdown; charset=utf-8" },
+        });
+      }
       return notFound();
     },
   });
@@ -227,7 +242,7 @@ process.exit(2);
 `;
   await writeFile(join(bin, "gh"), gh);
   await chmod(join(bin, "gh"), 0o755);
-  return { origin, bin, repos, search, leaks, stop: () => server.stop(true) };
+  return { origin, bin, repos, search, pages, leaks, stop: () => server.stop(true) };
 }
 
 const skill = (name: string, description: string, body = "Body.\n") =>
@@ -238,6 +253,7 @@ const skill = (name: string, description: string, body = "Body.\n") =>
 export function seed(world: World) {
   world.repos.clear();
   world.search.clear();
+  world.pages.clear();
   world.repos.set("acme/tools", {
     refs: {
       main: {

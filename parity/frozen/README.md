@@ -5,7 +5,7 @@ parity suites used to run both programs side by side. The TypeScript source is
 gone now, so each suite checks the Ergo build against what the TypeScript CLI
 printed, exited and wrote. That output was recorded once, at commit 3309dc3
 (the last with the source), and is checked in here. The `okra how` records
-for counsel, schedule and image, and the image line of the topic list, later
+for counsel, schedule, image and skills, and the image line of the topic list, later
 took the same text edit as those skills' SKILL.md files, which the TypeScript
 CLI would print the same way.
 

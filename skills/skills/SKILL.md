@@ -1,11 +1,11 @@
 ---
 name: skills
-description: Manage AI agent skills installed in $SKILLS_DIR (defaults to ~/Developer/personal/dotfiles/skills). Use when adding, installing, removing, uninstalling, searching, or updating skills from GitHub repos or local paths. Triggers on "okra skills", "install a skill", "add skill", "remove skill", "skills add", "skills i", "skills rm", "skills update".
+description: Manage AI agent skills installed in $SKILLS_DIR (defaults to ~/Developer/personal/dotfiles/skills). Use when adding, installing, removing, uninstalling, searching, or updating skills from GitHub repos, websites or local paths. Triggers on "okra skills", "install a skill", "add skill", "remove skill", "skills add", "skills i", "skills rm", "skills update".
 ---
 
 # skills
 
-Install and manage agent skill packages from GitHub or local paths. Skills land in `$SKILLS_DIR` (default `~/Developer/personal/dotfiles/skills`). State persists in a lockfile at `$SKILLS_DIR/.skill-lock.json`.
+Install and manage agent skill packages from GitHub, a website or local paths. Skills land in `$SKILLS_DIR` (default `~/Developer/personal/dotfiles/skills`). State persists in a lockfile at `$SKILLS_DIR/.skill-lock.json`.
 
 ## Quick Reference
 
@@ -19,14 +19,15 @@ Install and manage agent skill packages from GitHub or local paths. Skills land 
 
 ### Source Formats
 
-| Source                                          | Behavior                                                         |
-| ----------------------------------------------- | ---------------------------------------------------------------- |
-| `owner/repo`                                    | Discover skills in the repo. Multi-select prompt if >1 found.    |
-| `owner/repo@name`                               | Install that specific skill.                                     |
-| `owner/repo#ref`                                | Pin to a ref (branch/tag/sha).                                   |
-| `https://github.com/owner/repo[/tree/ref/path]` | URL form, supports tree links.                                   |
-| `./path` `~/path` `/abs/path`                   | Local folder. Multi-select prompt if folder has multiple skills. |
-| anything else                                   | Treated as a search query against skills.sh.                     |
+| Source                                          | Behavior                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------------------- |
+| `owner/repo`                                    | Discover skills in the repo. Multi-select prompt if >1 found.                     |
+| `owner/repo@name`                               | Install that specific skill.                                                      |
+| `owner/repo#ref`                                | Pin to a ref (branch/tag/sha).                                                    |
+| `https://github.com/owner/repo[/tree/ref/path]` | URL form, supports tree links.                                                    |
+| `https://site/path/skill.md` (any other URL)    | One Markdown skill file on a website. Installs as `<front matter name>/SKILL.md`. |
+| `./path` `~/path` `/abs/path`                   | Local folder. Multi-select prompt if folder has multiple skills.                  |
+| anything else                                   | Treated as a search query against skills.sh.                                      |
 
 ## Adding skills
 
@@ -40,6 +41,9 @@ okra skills add owner/repo
 # Local folder — multi-select if multiple SKILL.md found in subdirs
 okra skills add ./my-skills-dir
 
+# A skill published as one Markdown file on a website
+okra skills add https://anoma.ly/hex/skill.md
+
 # Variadic — install many at once
 okra skills add owner/a owner/b owner/c@named ./local
 
@@ -47,6 +51,8 @@ okra skills add owner/a owner/b owner/c@named ./local
 okra skills i owner/repo@name
 okra skills install owner/repo@name
 ```
+
+A website URL (any `http(s)://` URL not on `github.com`) must answer 2xx with a Markdown skill file of at most 1 MiB whose front matter has a `name` and a `description`; an HTML page, a file without that front matter, a larger body or another status fails with one line and writes nothing. The skill installs as `$SKILLS_DIR/<name>/SKILL.md` (the name in kebab case, as every source's), and its lock entry records the URL as its `source` with `skillPath` `SKILL.md`. `update` fetches the URL again: unchanged, outdated, modified and failed work as for any source.
 
 When a source resolves to multiple skills, an interactive `multiSelect` prompt opens. The prompt dims installed skills and keeps them unavailable for selection. A newly discovered single skill installs directly without a prompt.
 

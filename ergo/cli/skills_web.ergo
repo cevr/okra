@@ -1,0 +1,70 @@
+import http
+import okraport/skills
+import strings
+import sync
+import timeout
+
+// A skill published on a website: one Markdown file, its front matter
+// naming the skill, read from any http(s) URL that is not a GitHub
+// repository. It installs as <name>/SKILL.md; its lock entry's source is
+// the URL and its skillPath is SKILL.md.
+
+// webLimit is the largest skill file okra reads from a website: a
+// SKILL.md is text, and a body past this is not one.
+let webLimit = 1048576
+let webTimeout = 30s
+
+// webSkill is a fetched skill file and the name its front matter gives.
+type webSkill { Name string, Content string }
+
+// webGot is one GET: the response, or why there is none.
+type webGot = WebResponse{Response http.Response} | WebFailed{Cause string}
+
+func webFetch(url string) webGot needs http.Network {
+	let request = http.URLRequest{URL: url, Method: "GET", Header: []http.Field{http.Field{Name: "Accept", Value: "text/markdown, text/plain;q=0.9, */*;q=0.1"}, http.Field{Name: "User-Agent", Value: "@cvr/skills"}}, Credentials: []http.Credential{}, Body: ""}
+	let body = sync.NewRef[string]("")
+	let response = http.FetchInto(request, func(part string) fails http.SinkFailed {
+		if len(body.Get())+len(part) > webLimit { return http.SinkFailed{Reason: "over"} }
+		body.Set(body.Get() + part)
+	}) catch {
+	case http.StatusRefused as s:
+		return WebFailed{Cause: "HTTP \(s.Status)"}
+	case http.SinkFailed:
+		return WebFailed{Cause: "larger than \(webLimit) bytes; a skill file is one SKILL.md"}
+	case http.RequestFailed, http.OriginRefused, http.RedirectLimit:
+		return WebFailed{Cause: "Transport error (GET " + url + ")"}
+	}
+	WebResponse{Response: http.Response{Status: response.Status, Header: response.Header, Body: body.Get()}}
+}
+
+func contentType(r http.Response) string {
+	for f in r.Header { if strings.ToLower(f.Name) == "content-type" { return strings.ToLower(f.Value) } }
+	""
+}
+
+// FetchWebSkill reads url as a skill file. A failed request, a status
+// outside 2xx, a body over webLimit, an HTML page or a file without front
+// matter naming the skill fails with one line, before anything is written.
+func FetchWebSkill(url string) webSkill fails skills.Failed needs http.Network | Scheduler {
+	let got = timeout.After(webTimeout) { webFetch(url) } catch {
+	case timeout.Expired:
+		return skills.FetchFailed(url, "timed out after 30 seconds")
+	}
+	let response = match got {
+	case WebFailed as f:
+		return skills.FetchFailed(url, f.Cause)
+	case WebResponse as r:
+		r.Response
+	}
+	if strings.Contains(contentType(response), "text/html") { return skills.NoSkills("Not a skill file: an HTML page, not a Markdown SKILL.md") }
+	let name = match skills.ParseFrontmatter(strings.ToValidUTF8(response.Body, "\uFFFD")) {
+	case None:
+		""
+	case Some[skills.Frontmatter] as fm:
+		skills.Kebab(fm.Value.Name)
+	}
+	if name == "" { return skills.NoSkills("Not a skill file: no front matter with a name and a description") }
+	webSkill{Name: name, Content: response.Body}
+}
+
+func webFiles(content string) []skills.File { []skills.File{skills.File{Path: "SKILL.md", Content: content}} }

@@ -1,0 +1,30 @@
+// ParseSource: a skill file on a website is a WebFile; every GitHub URL
+// keeps its reading.
+
+func isWeb(input string) bool {
+	match ParseSource(input) {
+	case WebFile as w:
+		w.URL == input
+	case _:
+		false
+	}
+}
+
+// Mutants: web-before-github (the WebFile rule moved above the GitHub
+// URLs), github-host-is-web (the github.com exclusion dropped).
+test WebFileIsAnyURLButGitHub {
+	assert isWeb("https://anoma.ly/hex/skill.md")
+	assert isWeb("http://127.0.0.1:8080/web/kit.md")
+	assert isWeb("https://raw.githubusercontent.com/acme/tools/main/skills/alpha/SKILL.md")
+	match ParseSource("https://github.com/acme/tools/tree/main/skills/alpha") {
+	case GitHubRepo as g:
+		assert g.Owner == "acme" && g.Repo == "tools" && g.Ref == (Some[string]{Value: "main"}) && g.Subpath == (Some[string]{Value: "skills/alpha"})
+	case _:
+		assert false
+	}
+	assert !isWeb("https://github.com/x y")
+	assert !isWeb("https://GitHub.com/acme")
+	assert !isWeb("https://")
+	assert !isWeb("https://host/a b")
+	assert !isWeb("acme/tools")
+}

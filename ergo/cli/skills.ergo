@@ -277,6 +277,15 @@ func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched 
 		if !skillfile.Exists(path) { return notFetched{Reason: "local source not found: " + path} }
 		return incoming{Files: skillfile.Walk(path, false), Moved: None}
 	}
+	match skills.ParseSource(e.Source) {
+	case skills.WebFile as w:
+		let skill = FetchWebSkill(w.URL) catch {
+		case skills.Failed as f:
+			return notFetched{Reason: f.Message}
+		}
+		return incoming{Files: webFiles(skill.Content), Moved: None}
+	case _:
+	}
 	let src = match repoSourceOf(e) {
 	case None:
 		return notFetched{Reason: "invalid source \"" + e.Source + "\""}

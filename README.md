@@ -5,7 +5,7 @@ AI agent orchestration toolkit. Seven subcommands:
 - **`okra schedule`** — Schedule AI agent tasks via macOS launchd
 - **`okra counsel`** — Route prompts between Claude and Codex for second opinions
 - **`okra repo`** — Multi-registry source code cache for exploring external repos
-- **`okra skills`** — Manage AI agent skills from GitHub repos or local paths
+- **`okra skills`** — Manage AI agent skills from GitHub repos, websites or local paths
 - **`okra image`** — Generate or edit images via codex, Antigravity or the OpenAI Images API
 - **`okra keys`** — Manage stored provider API keys
 - **`okra how`** — Print the embedded usage guide for any subcommand
@@ -46,6 +46,7 @@ okra counsel "Review the auth refactor for blind spots"
 okra skills add owner/repo                # all skills (multi-select prompt)
 okra skills add owner/repo@name           # specific skill
 okra skills add ~/path/to/skill           # local path
+okra skills add https://anoma.ly/hex/skill.md  # one skill file on a website
 okra skills i owner/a owner/b ./local     # alias `i`, multiple at once
 okra skills rm my-skill                   # alias `rm` for remove
 
@@ -73,6 +74,7 @@ bun install                  # the parity harness and release tools
 bun run build                # bin/okra-ergo and the offline parity entry
 bun parity/run.ts            # keys, how
 bun parity/repo.ts --seed=42 # repo; likewise skills, image, counsel, schedule, until
+bun parity/skills-web.ts     # skills from a website (no recorded reference)
 bun scripts/release.ts       # the four native binaries the package ships, in npm/
 bun scripts/smoke.ts         # pack, install with bun and npm, run the installed okra
 ```

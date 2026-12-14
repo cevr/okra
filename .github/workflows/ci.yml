@@ -125,6 +125,7 @@ jobs:
       - name: skills
         run: |
           bun parity/skills.ts --seed=42
+          bun parity/skills-web.ts
 
       - name: image
         run: |
