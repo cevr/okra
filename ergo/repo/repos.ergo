@@ -1,0 +1,168 @@
+import slices
+
+// Order is how List orders the cached repositories.
+type Order = Date{} | Size{} | Name{}
+
+// FetchHow is how a fetch treats a cached copy.
+type FetchHow {
+	// Force removes the cached copy and fetches it again.
+	Force bool,
+}
+
+// ListHow narrows and orders a list.
+type ListHow {
+	// Registry keeps one registry's repositories; none keeps all.
+	Registry Option[Registry],
+	// Sort orders the list: Date is the last used first, Size the largest first.
+	Sort Order,
+}
+
+// CleanHow picks the cached repositories a clean removes: all, or those
+// that are both older than Days and larger than MaxSize.
+type CleanHow {
+	// All removes every cached repository, whatever Days and MaxSize say.
+	All bool,
+	// Days picks those not used in that many days.
+	Days Option[int],
+	// MaxSize picks those larger than a size, such as 100M or 1G.
+	MaxSize Option[string],
+	// DryRun removes nothing and answers what would go.
+	DryRun bool,
+}
+
+// Came is how a fetch got its answer: it downloaded the source, updated a
+// cached clone, or kept the cached copy as it was.
+type Came = Downloaded{} | Refreshed{} | Kept{}
+
+// Fetched is a package's source on disk. Ref is its git description, none
+// when it is not a clone. Pruned counts the long unused repositories the
+// fetch removed.
+type Fetched { Spec Spec, Path string, SizeBytes int, Ref Option[string], Came Came, Pruned int }
+
+// Listed is the cached repositories, how many, and their size together.
+type Listed { Repos []Entry, Total int, TotalSize int }
+
+// Removed is the repository a remove dropped, and the spec that named it.
+type Removed { Spec Spec, Entry Entry }
+
+// Cleaned is what a clean removed, or would remove: how many were cached,
+// the chosen ones, and their size together.
+type Cleaned { Cached int, Chosen []Entry, Freed int }
+
+// NotCached is a repository the cache does not hold.
+type NotCached { Spec Spec }
+
+// NothingAsked is a clean with neither All, Days nor MaxSize.
+type NothingAsked {}
+
+// BadSize is a MaxSize that is not a size.
+type BadSize { Text string }
+
+// FetchFailed is a source no registry, network or git gave.
+type FetchFailed { Code string, Message string }
+
+// Repos is the cache of package sources. A spec is owner/repo,
+// npm:package, pypi:package or crates:crate, with an optional @version.
+type Repos {
+	// Fetch puts the source of a package on disk, or updates it, and answers where it is.
+	Fetch(spec string, how FetchHow) Fetched fails InvalidSpec | FetchFailed,
+	// List answers the cached repositories.
+	List(how ListHow) Listed,
+	// Remove deletes a repository from the cache.
+	Remove(spec string) Removed fails InvalidSpec | NotCached,
+	// Clean deletes the cached repositories chosen by age and size, or all of them.
+	Clean(how CleanHow) Cleaned fails NothingAsked | BadSize,
+	// Path answers where a cached repository is, with no network use.
+	Path(spec string) string fails InvalidSpec | NotCached,
+
+	// PathIsWhereFetchPutIt: after a fetch, Path answers the fetched path.
+	law PathIsWhereFetchPutIt(n int, force bool) {
+		let spec = sample(n)
+		let got = Fetch(spec, FetchHow{Force: force}) catch {
+		case InvalidSpec, FetchFailed:
+			return false
+		}
+		let path = Path(spec) catch {
+		case InvalidSpec, NotCached:
+			return false
+		}
+		path == got.Path
+	},
+
+	// RemovedIsNotCached: a removed repository has no path.
+	law RemovedIsNotCached(n int) {
+		let spec = sample(n)
+		let got = Fetch(spec, FetchHow{Force: false}) catch {
+		case InvalidSpec, FetchFailed:
+			return false
+		}
+		let gone = Remove(spec) catch {
+		case InvalidSpec, NotCached:
+			return false
+		}
+		let _ = Path(spec) catch {
+		case NotCached:
+			return gone.Entry.Path == got.Path
+		case InvalidSpec:
+			return false
+		}
+		false
+	},
+
+	// DryRunOnlyNames: a dry run changes nothing and names exactly what the
+	// same clean then removes, so what is left is the rest.
+	law DryRunOnlyNames(ns []int, all bool, limit uint8) {
+		let _ = Clean(CleanHow{All: true, Days: None, MaxSize: None, DryRun: false}) catch {
+		case NothingAsked, BadSize:
+			return false
+		}
+		for n in ns {
+			let _ = Fetch(sample(n), FetchHow{Force: false}) catch {
+			case InvalidSpec, FetchFailed:
+				return false
+			}
+		}
+		let everything = ListHow{Registry: None, Sort: Name}
+		let how = CleanHow{All: all, Days: None, MaxSize: Some[string]{Value: "\(limit)"}, DryRun: true}
+		let before = List(everything)
+		let named = Clean(how) catch {
+		case NothingAsked, BadSize:
+			return false
+		}
+		let still = List(everything)
+		let removed = Clean(CleanHow{..how, DryRun: false}) catch {
+		case NothingAsked, BadSize:
+			return false
+		}
+		let after = List(everything)
+		let left = slices.Filter(before.Repos, func(e Entry) bool { !slices.Contains(named.Chosen, e) })
+		sometimes len(named.Chosen) > 0 && len(left) > 0
+		still == before && removed == named && after.Repos == left
+	},
+
+	// TotalsAreTheSums: Total counts the listed repositories, TotalSize adds
+	// their sizes, and each is of the registry asked.
+	law TotalsAreTheSums(ns []int, one bool, how ListHow) {
+		for n in ns {
+			let _ = Fetch(sample(n), FetchHow{Force: false}) catch {
+			case InvalidSpec, FetchFailed:
+				return false
+			}
+		}
+		let asked = ListHow{..how, Registry: if one { Some[Registry]{Value: Npm} } else { None }}
+		let got = List(asked)
+		let mut size = 0
+		for e in got.Repos {
+			if one && e.Spec.Registry != Npm { return false }
+			size = size + e.SizeBytes
+		}
+		sometimes len(got.Repos) > 1
+		got.Total == len(got.Repos) && got.TotalSize == size
+	},
+}
+
+// sample is the text of one of a few specs, of each registry, for the laws.
+func sample(n int) string {
+	let specs = []string{"npm:left-pad", "npm:left-pad@2.0.0", "npm:@scope/kit", "pypi:requests", "crates:serde", "acme/widget", "acme/widget@v1"}
+	specs[((n%len(specs))+len(specs))%len(specs)]
+}

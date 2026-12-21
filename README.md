@@ -62,6 +62,9 @@ okra image "a landscape" --model gpt-image-2.5-flare --quality max
 # Cache an external repo for exploration
 okra repo fetch effect-ts/effect-smol
 okra repo path effect-ts/effect-smol
+
+# Offer the repo cache to an agent as Model Context Protocol tools (stdio)
+okra mcp
 ```
 
 ## Development
@@ -74,6 +77,7 @@ bun install                  # the parity harness and release tools
 bun run build                # bin/okra-ergo and the offline parity entry
 bun parity/run.ts            # keys, how
 bun parity/repo.ts --seed=42 # repo; likewise skills, image, counsel, schedule, until
+bun parity/mcp.ts # okra mcp
 bun parity/skills-web.ts     # skills from a website (no recorded reference)
 bun scripts/release.ts       # the four native binaries the package ships, in npm/
 bun scripts/smoke.ts         # pack, install with bun and npm, run the installed okra

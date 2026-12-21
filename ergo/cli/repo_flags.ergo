@@ -38,7 +38,7 @@ func spec(v flag.Values) string {
 func repoGroup() flag.Command[Request] {
 	flag.Group("repo", "Multi-registry source code cache manager", []flag.Command[Request]{
 		command("fetch", []flag.Flag{forceFlag, jsonFlag}, []flag.ArgSpec{specArg}, func(v flag.Values) Request fails flag.Invalid {
-			Repos{Command: FetchRepo{Spec: spec(v), Force: try enabled("force", forceFlag.Get(v)), Json: try enabled("json", jsonFlag.Get(v))}}
+			Checkout{Command: FetchRepo{Spec: spec(v), Force: try enabled("force", forceFlag.Get(v)), Json: try enabled("json", jsonFlag.Get(v))}}
 		}),
 		command("list", []flag.Flag{registryFlag, jsonFlag, sortFlag}, []flag.ArgSpec{}, func(v flag.Values) Request fails flag.Invalid {
 			let sort = match try optionalText("sort", sortFlag.Get(v)) {
@@ -47,13 +47,13 @@ func repoGroup() flag.Command[Request] {
 			case Some[string] as s:
 				s.Value
 			}
-			Repos{Command: ListRepos{Registry: try optionalText("registry", registryFlag.Get(v)), Json: try enabled("json", jsonFlag.Get(v)), Sort: sort}}
+			Checkout{Command: ListRepos{Registry: try optionalText("registry", registryFlag.Get(v)), Json: try enabled("json", jsonFlag.Get(v)), Sort: sort}}
 		}),
-		command("remove", []flag.Flag{}, []flag.ArgSpec{specArg}, func(v flag.Values) Request { Repos{Command: RemoveRepo{Spec: spec(v)}} }),
+		command("remove", []flag.Flag{}, []flag.ArgSpec{specArg}, func(v flag.Values) Request { Checkout{Command: RemoveRepo{Spec: spec(v)}} }),
 		command("clean", []flag.Flag{allFlag, yesFlag, daysFlag, maxSizeFlag, dryRunFlag}, []flag.ArgSpec{}, func(v flag.Values) Request fails flag.Invalid {
 			let days = daysFlag.Get(v)
 			try once("days", len(days))
-			Repos{Command: CleanRepos{
+			Checkout{Command: CleanRepos{
 				All:     try enabled("all", allFlag.Get(v)),
 				Yes:     try enabled("yes", yesFlag.Get(v)),
 				Days:    if len(days) == 0 { None } else { Some[int]{Value: days[0]} },
@@ -61,6 +61,6 @@ func repoGroup() flag.Command[Request] {
 				DryRun:  try enabled("dry-run", dryRunFlag.Get(v)),
 			}}
 		}),
-		command("path", []flag.Flag{}, []flag.ArgSpec{specArg}, func(v flag.Values) Request { Repos{Command: RepoPath{Spec: spec(v)}} }),
+		command("path", []flag.Flag{}, []flag.ArgSpec{specArg}, func(v flag.Values) Request { Checkout{Command: RepoPath{Spec: spec(v)}} }),
 	})
 }

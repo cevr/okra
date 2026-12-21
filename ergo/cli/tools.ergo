@@ -1,0 +1,49 @@
+import mcp
+import mcp/stdio
+import okraport/memory
+import okraport/repo
+import okraport/repo/repoapi
+import okraport/repo/repomcp
+import rpc
+
+// IsToolServer is whether args start `okra mcp`, whose standard output
+// carries only the protocol.
+func IsToolServer(args []string) bool { len(args) == 1 && args[0] == "mcp" }
+
+// toolServer offers the operations of the Repos in force as Model Context
+// Protocol tools.
+func toolServer() mcp.Server needs repo.Repos {
+	mcp.Server{Name: "okra", Version: versionLine, Tools: repomcp.Tools()}
+}
+
+// ToolsAnswerAsTheApi: a list and a path asked as tools/call messages of
+// the server answer what the Api answers in process.
+law ToolsAnswerAsTheApi(how repo.ListHow, cached bool) {
+	with context { repo.Repos: memory.NewRepos(repo.Silent) } {
+		if cached {
+			let _ = repo.Repos.Fetch("npm:left-pad", repo.FetchHow{Force: false}) catch {
+			case repo.InvalidSpec, repo.FetchFailed:
+				return false
+			}
+		}
+		let mut same = true
+		for r in []repoapi.Request{repoapi.ListRequest{How: how}, repoapi.PathRequest{Spec: "npm:left-pad"}} {
+			let (name, args) = repomcp.Arguments(r)
+			let called = mcp.CallThrough(toolServer(), name, args) catch {
+			case rpc.Transport:
+				return false
+			}
+			let got = repomcp.ReadAnswer(r, called) catch {
+			case rpc.Transport:
+				return false
+			}
+			same = same && rpc.Encode(got) == rpc.Encode(repoapi.Call(r))
+		}
+		same
+	}
+}
+
+// ServeTools answers tool calls on standard input until it closes.
+func ServeTools() needs repo.Repos | Ambient {
+	let _ = mcp.Serve(toolServer(), stdio.New())
+}

@@ -1,0 +1,74 @@
+import okraport/repo
+import strings
+import sync
+import time
+
+// Index is a repo.Catalog kept in memory.
+type Index { held sync.Ref[repo.Index] } implements repo.Catalog
+
+func NewIndex() Index         { Index{held: sync.NewRef(repo.EmptyIndex())} }
+func Load(i Index) repo.Index { i.held.Get() }
+func Save(i Index, next repo.Index) fails repo.SaveFailed { i.held.Set(next) }
+
+// Shelf is repo.Checkouts with no host: a download always works, a GitHub
+// source is a clone, and a checkout's size is ten times its path's length.
+type Shelf { paths sync.Ref[Map[string, bool]] } implements repo.Checkouts
+
+func NewShelf() Shelf { Shelf{paths: sync.NewRef(Map[string, bool]{})} }
+
+func has(s Shelf, path string) bool { s.paths.Get().Get(path) != None }
+
+func Open(_ Shelf)                         {}
+func Place(_ Shelf, spec repo.Spec) string { "cache/" + repo.RegistryName(spec.Registry) + "/" + repo.Text(spec) }
+func IsClone(s Shelf, path string) bool    { has(s, path) && strings.HasPrefix(path, "cache/github/") }
+func Describe(_ Shelf, _ string) string    { "v1" }
+func Measure(s Shelf, path string) int     { if has(s, path) { len(path) * 10 } else { 0 } }
+func Refresh(_ Shelf, _ string) fails repo.RefreshRefused {}
+
+func Download(s Shelf, _ repo.Spec, path string) fails repo.FetchFailed {
+	let mut paths = s.paths.Get()
+	paths[path] = true
+	s.paths.Set(paths)
+}
+
+func Drop(s Shelf, path string) {
+	let mut kept = Map[string, bool]{}
+	for p, _ in s.paths.Get() { if p != path { kept[p] = true } }
+	s.paths.Set(kept)
+}
+
+func Clear(s Shelf) { s.paths.Set(Map[string, bool]{}) }
+
+// Heard is a repo.Progress that keeps what it was told.
+type Heard { notes sync.Ref[[]repo.Note] } implements repo.Progress
+
+func NewHeard() Heard           { Heard{notes: sync.NewRef([]repo.Note{})} }
+func Tell(h Heard, n repo.Note) { h.notes.Set(h.notes.Get().Append(n)) }
+func Notes(h Heard) []repo.Note { h.notes.Get() }
+
+// NewRepos is repo's Cache over an empty index and shelf, telling p.
+func NewRepos(p repo.Progress) repo.Cache {
+	with context { repo.Catalog: NewIndex(), repo.Checkouts: NewShelf(), repo.Progress: p, time.Clock: time.NewManual(0) } { repo.New() }
+}
+
+// ProgressChangesNoReply: a fetch answers the same whoever hears its
+// steps, the first time, again, and forced; a first fetch tells one step.
+law ProgressChangesNoReply(clone bool, pinned bool, force bool) {
+	let spec = (if clone { "acme/widget" } else { "npm:left-pad" }) + (if pinned { "@1.0.0" } else { "" })
+	let heard = NewHeard()
+	let loud = NewRepos(heard)
+	let quiet = NewRepos(repo.Silent)
+	let mut same = true
+	for how in []repo.FetchHow{repo.FetchHow{Force: false}, repo.FetchHow{Force: force}} {
+		let a = loud.Fetch(spec, how) catch {
+		case repo.InvalidSpec, repo.FetchFailed:
+			return false
+		}
+		let b = quiet.Fetch(spec, how) catch {
+		case repo.InvalidSpec, repo.FetchFailed:
+			return false
+		}
+		same = same && a == b
+	}
+	same && len(heard.Notes()) > 0
+}

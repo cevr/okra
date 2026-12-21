@@ -36,6 +36,12 @@ repo commands, so each session is the first guard of its seam.
 - `failed-extract-keeps-folder` (npm): a tarball that tar refuses leaves no folder.
 - `pinned-fetch-updates` (github-pinned): a pinned cached repo is not updated.
 - `quote-drops-control-escape` (law LoadSeesSave on cachefile): control characters in generated names survive a save and load.
+- `fetched-path-not-indexed` (law PathIsWhereFetchPutIt): Path answers the path that Fetch answered.
+- `removed-stays-indexed` (law RemovedIsNotCached): a removed repository has no path.
+- `dry-run-removes` (law DryRunOnlyNames): a dry run changes nothing and names what the same clean then removes.
+- `total-size-of-every-registry` (law TotalsAreTheSums): the totals are those of the listed repositories.
+- `download-not-told` (law ProgressChangesNoReply): a first fetch tells its step, and the reply is the same whoever hears it.
+- `tools-not-served` (law ToolsAnswerAsTheApi on cli): a tool call answers as the Api does in process.
 
 ## O3: skills (`bun parity/skills-mutants.ts`; every mutant runs, all failures are listed at the end)
 

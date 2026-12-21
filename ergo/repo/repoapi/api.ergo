@@ -1,0 +1,589 @@
+import json
+import jsonschema
+import rpc
+import scope
+import sync
+import okraport/repo
+
+// Request is one call of repo.Repos: a variant per operation, whose fields
+// are the operation's parameters. It is the request every transport carries.
+type Request = FetchRequest{Spec string, How repo.FetchHow} | ListRequest{How repo.ListHow} | RemoveRequest{Spec string} | CleanRequest{How repo.CleanHow} | PathRequest{Spec string}
+
+// Op is an operation of repo.Repos: what a policy matches on.
+type Op = FetchOp{} | ListOp{} | RemoveOp{} | CleanOp{} | PathOp{}
+
+// Reply is the value of an operation: a variant per operation.
+type Reply = FetchReply{Value repo.Fetched} | ListReply{Value repo.Listed} | RemoveReply{Value repo.Removed} | CleanReply{Value repo.Cleaned} | PathReply{Value string}
+
+// Failure is a failure of an operation: a variant per failure type of
+// any row, named like the type (its JSON tag).
+type Failure = FetchFailed{E repo.FetchFailed} | InvalidSpec{E repo.InvalidSpec} | NotCached{E repo.NotCached} | NothingAsked{E repo.NothingAsked} | BadSize{E repo.BadSize}
+
+// Outcome is what one call ends in: its operation's value or one of
+// its failures.
+type Outcome = Done{Reply Reply} | Rejected{Failure Failure}
+
+// OpOf is the operation r calls.
+func OpOf(r Request) Op {
+	match r {
+	case FetchRequest:
+		FetchOp
+	case ListRequest:
+		ListOp
+	case RemoveRequest:
+		RemoveOp
+	case CleanRequest:
+		CleanOp
+	case PathRequest:
+		PathOp
+	}
+}
+
+// Name is op's name on every transport: the operation's, in kebab case.
+func Name(op Op) string {
+	match op {
+	case FetchOp:
+		"fetch"
+	case ListOp:
+		"list"
+	case RemoveOp:
+		"remove"
+	case CleanOp:
+		"clean"
+	case PathOp:
+		"path"
+	}
+}
+
+// Doc is what op does: its doc comment, or its signature.
+func Doc(op Op) string {
+	match op {
+	case FetchOp:
+		"Fetch puts the source of a package on disk, or updates it, and answers where it is."
+	case ListOp:
+		"List answers the cached repositories."
+	case RemoveOp:
+		"Remove deletes a repository from the cache."
+	case CleanOp:
+		"Clean deletes the cached repositories chosen by age and size, or all of them."
+	case PathOp:
+		"Path answers where a cached repository is, with no network use."
+	}
+}
+
+// Schema is the JSON schema of op's arguments: an object whose keys are
+// its parameters' JSON keys, or the fields of its one record parameter.
+func Schema(op Op) json.Value {
+	match op {
+	case FetchOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"string\"},\"how\":{\"type\":\"object\",\"properties\":{\"force\":{\"type\":\"boolean\",\"description\":\"Force removes the cached copy and fetches it again.\"}},\"required\":[\"force\"],\"description\":\"FetchHow is how a fetch treats a cached copy.\"}},\"required\":[\"spec\",\"how\"]}")
+	case ListOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Registry keeps one registry's repositories; none keeps all.\"},\"sort\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Date\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Size\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Name\"}},\"required\":[\"_tag\"]}],\"description\":\"Sort orders the list: Date is the last used first, Size the largest first.\"}},\"required\":[\"registry\",\"sort\"],\"description\":\"ListHow narrows and orders a list.\"}")
+	case RemoveOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"string\"}},\"required\":[\"spec\"]}")
+	case CleanOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"all\":{\"type\":\"boolean\",\"description\":\"All removes every cached repository, whatever Days and MaxSize say.\"},\"days\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"integer\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Days picks those not used in that many days.\"},\"maxSize\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"MaxSize picks those larger than a size, such as 100M or 1G.\"},\"dryRun\":{\"type\":\"boolean\",\"description\":\"DryRun removes nothing and answers what would go.\"}},\"required\":[\"all\",\"days\",\"maxSize\",\"dryRun\"],\"description\":\"CleanHow picks the cached repositories a clean removes: all, or those that are both older than Days and larger than MaxSize.\"}")
+	case PathOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"string\"}},\"required\":[\"spec\"]}")
+	}
+}
+
+// ReplySchema is the JSON schema of op's reply: the value of its done
+// Outcome, null for an operation with no value.
+func ReplySchema(op Op) json.Value {
+	match op {
+	case FetchOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"},\"name\":{\"type\":\"string\"},\"version\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"}},\"required\":[\"registry\",\"name\",\"version\"],\"description\":\"Spec names one package of one registry, with an optional version (a git ref for GitHub). Only Parse makes one from user text.\"},\"path\":{\"type\":\"string\"},\"sizeBytes\":{\"type\":\"integer\"},\"ref\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"},\"came\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Downloaded\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Refreshed\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Kept\"}},\"required\":[\"_tag\"]}],\"description\":\"Came is how a fetch got its answer: it downloaded the source, updated a cached clone, or kept the cached copy as it was.\"},\"pruned\":{\"type\":\"integer\"}},\"required\":[\"spec\",\"path\",\"sizeBytes\",\"ref\",\"came\",\"pruned\"],\"description\":\"Fetched is a package's source on disk. Ref is its git description, none when it is not a clone. Pruned counts the long unused repositories the fetch removed.\"}")
+	case ListOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"repos\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"},\"name\":{\"type\":\"string\"},\"version\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"}},\"required\":[\"registry\",\"name\",\"version\"],\"description\":\"Spec names one package of one registry, with an optional version (a git ref for GitHub). Only Parse makes one from user text.\"},\"fetchedAt\":{\"type\":\"string\"},\"lastAccessedAt\":{\"type\":\"string\"},\"sizeBytes\":{\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"spec\",\"fetchedAt\",\"lastAccessedAt\",\"sizeBytes\",\"path\"],\"description\":\"Entry is one cached package: where it is, when it was fetched and last used (ISO text, as written), and its size in bytes.\"}},\"total\":{\"type\":\"integer\"},\"totalSize\":{\"type\":\"integer\"}},\"required\":[\"repos\",\"total\",\"totalSize\"],\"description\":\"Listed is the cached repositories, how many, and their size together.\"}")
+	case RemoveOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"},\"name\":{\"type\":\"string\"},\"version\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"}},\"required\":[\"registry\",\"name\",\"version\"],\"description\":\"Spec names one package of one registry, with an optional version (a git ref for GitHub). Only Parse makes one from user text.\"},\"entry\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"},\"name\":{\"type\":\"string\"},\"version\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"}},\"required\":[\"registry\",\"name\",\"version\"],\"description\":\"Spec names one package of one registry, with an optional version (a git ref for GitHub). Only Parse makes one from user text.\"},\"fetchedAt\":{\"type\":\"string\"},\"lastAccessedAt\":{\"type\":\"string\"},\"sizeBytes\":{\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"spec\",\"fetchedAt\",\"lastAccessedAt\",\"sizeBytes\",\"path\"],\"description\":\"Entry is one cached package: where it is, when it was fetched and last used (ISO text, as written), and its size in bytes.\"}},\"required\":[\"spec\",\"entry\"],\"description\":\"Removed is the repository a remove dropped, and the spec that named it.\"}")
+	case CleanOp:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"cached\":{\"type\":\"integer\"},\"chosen\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"spec\":{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"},\"name\":{\"type\":\"string\"},\"version\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"}},\"required\":[\"registry\",\"name\",\"version\"],\"description\":\"Spec names one package of one registry, with an optional version (a git ref for GitHub). Only Parse makes one from user text.\"},\"fetchedAt\":{\"type\":\"string\"},\"lastAccessedAt\":{\"type\":\"string\"},\"sizeBytes\":{\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"spec\",\"fetchedAt\",\"lastAccessedAt\",\"sizeBytes\",\"path\"],\"description\":\"Entry is one cached package: where it is, when it was fetched and last used (ISO text, as written), and its size in bytes.\"}},\"freed\":{\"type\":\"integer\"}},\"required\":[\"cached\",\"chosen\",\"freed\"],\"description\":\"Cleaned is what a clean removed, or would remove: how many were cached, the chosen ones, and their size together.\"}")
+	case PathOp:
+		json.Literal("{\"type\":\"string\"}")
+	}
+}
+
+// FailureSchema is the JSON schema of f's wire JSON form: the tagged
+// object every transport writes a record failure as, or the union value
+// its variants write. NoFailure conforms to nothing.
+func FailureSchema(f Failure) json.Value {
+	match f {
+	case BadSize:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"BadSize\"},\"text\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"text\"],\"description\":\"BadSize is a MaxSize that is not a size.\"}")
+	case FetchFailed:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"FetchFailed\"},\"code\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"code\",\"message\"],\"description\":\"FetchFailed is a source no registry, network or git gave.\"}")
+	case InvalidSpec:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"InvalidSpec\"},\"message\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"message\"],\"description\":\"InvalidSpec is a spec text that no registry's grammar accepts. Message is the whole user-facing line after the code.\"}")
+	case NotCached:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"NotCached\"},\"spec\":{\"type\":\"object\",\"properties\":{\"registry\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"GitHub\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Npm\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Pypi\"}},\"required\":[\"_tag\"]},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Crates\"}},\"required\":[\"_tag\"]}],\"description\":\"Registry is where a package's source comes from.\"},\"name\":{\"type\":\"string\"},\"version\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"Some\"},\"value\":{\"type\":\"string\"}},\"required\":[\"_tag\",\"value\"],\"description\":\"Some holds the present value of an Option.\"},{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"None\"}},\"required\":[\"_tag\"],\"description\":\"None represents the absence of a value in an Option.\"}],\"description\":\"Option is a value that may be absent.\"}},\"required\":[\"registry\",\"name\",\"version\"],\"description\":\"Spec names one package of one registry, with an optional version (a git ref for GitHub). Only Parse makes one from user text.\"}},\"required\":[\"_tag\",\"spec\"],\"description\":\"NotCached is a repository the cache does not hold.\"}")
+	case NothingAsked:
+		json.Literal("{\"type\":\"object\",\"properties\":{\"_tag\":{\"const\":\"NothingAsked\"}},\"required\":[\"_tag\"],\"description\":\"NothingAsked is a clean with neither All, Days nor MaxSize.\"}")
+	}
+}
+
+// Call answers r on the bound repo.Repos: the operation's value as its
+// Reply, or its typed failure as its Failure. It fails nothing.
+func Call(r Request) Outcome needs repo.Repos {
+	match r {
+	case FetchRequest as x:
+		let v = repo.Repos.Fetch(x.Spec, x.How) catch {
+		case repo.FetchFailed as e:
+			return Rejected{Failure: FetchFailed{E: e}}
+		case repo.InvalidSpec as e:
+			return Rejected{Failure: InvalidSpec{E: e}}
+		}
+		Done{Reply: FetchReply{Value: v}}
+	case ListRequest as x:
+		let v = repo.Repos.List(x.How)
+		Done{Reply: ListReply{Value: v}}
+	case RemoveRequest as x:
+		let v = repo.Repos.Remove(x.Spec) catch {
+		case repo.InvalidSpec as e:
+			return Rejected{Failure: InvalidSpec{E: e}}
+		case repo.NotCached as e:
+			return Rejected{Failure: NotCached{E: e}}
+		}
+		Done{Reply: RemoveReply{Value: v}}
+	case CleanRequest as x:
+		let v = repo.Repos.Clean(x.How) catch {
+		case repo.NothingAsked as e:
+			return Rejected{Failure: NothingAsked{E: e}}
+		case repo.BadSize as e:
+			return Rejected{Failure: BadSize{E: e}}
+		}
+		Done{Reply: CleanReply{Value: v}}
+	case PathRequest as x:
+		let v = repo.Repos.Path(x.Spec) catch {
+		case repo.InvalidSpec as e:
+			return Rejected{Failure: InvalidSpec{E: e}}
+		case repo.NotCached as e:
+			return Rejected{Failure: NotCached{E: e}}
+		}
+		Done{Reply: PathReply{Value: v}}
+	}
+}
+
+// Client provides repo.Repos by invoking typed per-operation handlers directly:
+// a direct call returns its exact value or declared failure row with no Outcome boxing.
+type Client { opFetch func(string, repo.FetchHow) repo.Fetched fails repo.FetchFailed | repo.InvalidSpec, opList func(repo.ListHow) repo.Listed, opRemove func(string) repo.Removed fails repo.InvalidSpec | repo.NotCached, opClean func(repo.CleanHow) repo.Cleaned fails repo.NothingAsked | repo.BadSize, opPath func(string) string fails repo.InvalidSpec | repo.NotCached } implements repo.Repos
+
+// NewClient is the repo.Repos that invokes inner directly per operation.
+func NewClient(inner repo.Repos) Client {
+	Client{
+		opFetch:  func(spec string, how repo.FetchHow) repo.Fetched fails repo.FetchFailed | repo.InvalidSpec { try inner.Fetch(spec, how) },
+		opList:   func(how repo.ListHow) repo.Listed { inner.List(how) },
+		opRemove: func(spec string) repo.Removed fails repo.InvalidSpec | repo.NotCached { try inner.Remove(spec) },
+		opClean:  func(how repo.CleanHow) repo.Cleaned fails repo.NothingAsked | repo.BadSize { try inner.Clean(how) },
+		opPath:   func(spec string) string fails repo.InvalidSpec | repo.NotCached { try inner.Path(spec) },
+	}
+}
+
+// ClientInForce is the repo.Repos that invokes the provider currently in force.
+func ClientInForce() Client needs repo.Repos {
+	let held = scope.InForce[repo.Repos]()
+	Client{
+		opFetch:  func(spec string, how repo.FetchHow) repo.Fetched fails repo.FetchFailed | repo.InvalidSpec { with held { try repo.Repos.Fetch(spec, how) } },
+		opList:   func(how repo.ListHow) repo.Listed { with held { repo.Repos.List(how) } },
+		opRemove: func(spec string) repo.Removed fails repo.InvalidSpec | repo.NotCached { with held { try repo.Repos.Remove(spec) } },
+		opClean:  func(how repo.CleanHow) repo.Cleaned fails repo.NothingAsked | repo.BadSize { with held { try repo.Repos.Clean(how) } },
+		opPath:   func(spec string) string fails repo.InvalidSpec | repo.NotCached { with held { try repo.Repos.Path(spec) } },
+	}
+}
+
+// Fetch invokes repo.Repos's Fetch directly.
+func Fetch(client Client, spec string, how repo.FetchHow) repo.Fetched fails repo.FetchFailed | repo.InvalidSpec {
+	try client.opFetch(spec, how)
+}
+
+// List invokes repo.Repos's List directly.
+func List(client Client, how repo.ListHow) repo.Listed {
+	client.opList(how)
+}
+
+// Remove invokes repo.Repos's Remove directly.
+func Remove(client Client, spec string) repo.Removed fails repo.InvalidSpec | repo.NotCached {
+	try client.opRemove(spec)
+}
+
+// Clean invokes repo.Repos's Clean directly.
+func Clean(client Client, how repo.CleanHow) repo.Cleaned fails repo.NothingAsked | repo.BadSize {
+	try client.opClean(how)
+}
+
+// Path invokes repo.Repos's Path directly.
+func Path(client Client, spec string) string fails repo.InvalidSpec | repo.NotCached {
+	try client.opPath(spec)
+}
+
+// CheckedClient carries erased repo.Repos requests over send and validates each
+// Outcome against the requested operation, failing rpc.Transport on a
+// sibling reply or a failure outside the operation's row.
+type CheckedClient { send func(r Request) Outcome fails rpc.Transport }
+
+// NewCheckedClient is the CheckedClient that send answers.
+func NewCheckedClient(send own func(r Request) Outcome fails rpc.Transport) CheckedClient { CheckedClient{send: send} }
+
+// FetchChecked sends repo.Repos's Fetch over send and validates its Outcome.
+func FetchChecked(client CheckedClient, spec string, how repo.FetchHow) repo.Fetched fails repo.FetchFailed | repo.InvalidSpec | rpc.Transport {
+	match try client.send(FetchRequest{Spec: spec, How: how}) {
+	case Done as done:
+		match done.Reply {
+		case FetchReply as reply:
+			reply.Value
+		case _:
+			return rpc.Transport{Reason: "repoapi: Fetch was answered with the value of another operation"}
+		}
+	case Rejected as rejected:
+		match rejected.Failure {
+		case FetchFailed as failure:
+			return failure.E
+		case InvalidSpec as failure:
+			return failure.E
+		case _:
+			return rpc.Transport{Reason: "repoapi: Fetch was answered with a failure outside its row"}
+		}
+	}
+}
+
+// ListChecked sends repo.Repos's List over send and validates its Outcome.
+func ListChecked(client CheckedClient, how repo.ListHow) repo.Listed fails rpc.Transport {
+	match try client.send(ListRequest{How: how}) {
+	case Done as done:
+		match done.Reply {
+		case ListReply as reply:
+			reply.Value
+		case _:
+			return rpc.Transport{Reason: "repoapi: List was answered with the value of another operation"}
+		}
+	case Rejected:
+		return rpc.Transport{Reason: "repoapi: List was answered with a failure outside its row"}
+	}
+}
+
+// RemoveChecked sends repo.Repos's Remove over send and validates its Outcome.
+func RemoveChecked(client CheckedClient, spec string) repo.Removed fails repo.InvalidSpec | repo.NotCached | rpc.Transport {
+	match try client.send(RemoveRequest{Spec: spec}) {
+	case Done as done:
+		match done.Reply {
+		case RemoveReply as reply:
+			reply.Value
+		case _:
+			return rpc.Transport{Reason: "repoapi: Remove was answered with the value of another operation"}
+		}
+	case Rejected as rejected:
+		match rejected.Failure {
+		case InvalidSpec as failure:
+			return failure.E
+		case NotCached as failure:
+			return failure.E
+		case _:
+			return rpc.Transport{Reason: "repoapi: Remove was answered with a failure outside its row"}
+		}
+	}
+}
+
+// CleanChecked sends repo.Repos's Clean over send and validates its Outcome.
+func CleanChecked(client CheckedClient, how repo.CleanHow) repo.Cleaned fails repo.NothingAsked | repo.BadSize | rpc.Transport {
+	match try client.send(CleanRequest{How: how}) {
+	case Done as done:
+		match done.Reply {
+		case CleanReply as reply:
+			reply.Value
+		case _:
+			return rpc.Transport{Reason: "repoapi: Clean was answered with the value of another operation"}
+		}
+	case Rejected as rejected:
+		match rejected.Failure {
+		case NothingAsked as failure:
+			return failure.E
+		case BadSize as failure:
+			return failure.E
+		case _:
+			return rpc.Transport{Reason: "repoapi: Clean was answered with a failure outside its row"}
+		}
+	}
+}
+
+// PathChecked sends repo.Repos's Path over send and validates its Outcome.
+func PathChecked(client CheckedClient, spec string) string fails repo.InvalidSpec | repo.NotCached | rpc.Transport {
+	match try client.send(PathRequest{Spec: spec}) {
+	case Done as done:
+		match done.Reply {
+		case PathReply as reply:
+			reply.Value
+		case _:
+			return rpc.Transport{Reason: "repoapi: Path was answered with the value of another operation"}
+		}
+	case Rejected as rejected:
+		match rejected.Failure {
+		case InvalidSpec as failure:
+			return failure.E
+		case NotCached as failure:
+			return failure.E
+		case _:
+			return rpc.Transport{Reason: "repoapi: Path was answered with a failure outside its row"}
+		}
+	}
+}
+
+// Values holds a value of each operation's value type, so a law can
+// answer any operation.
+type Values { Fetch repo.Fetched, List repo.Listed, Remove repo.Removed, Clean repo.Cleaned, Path string }
+
+func inRow(op Op, f Failure) bool {
+	match op {
+	case FetchOp:
+		match f {
+		case FetchFailed, InvalidSpec:
+			true
+		case _:
+			false
+		}
+	case RemoveOp:
+		match f {
+		case InvalidSpec, NotCached:
+			true
+		case _:
+			false
+		}
+	case CleanOp:
+		match f {
+		case NothingAsked, BadSize:
+			true
+		case _:
+			false
+		}
+	case PathOp:
+		match f {
+		case InvalidSpec, NotCached:
+			true
+		case _:
+			false
+		}
+	case ListOp:
+		false
+	}
+}
+
+// Given is what a law gives a call: a value of each operation's value
+// type, a failure, and whether the call fails with it.
+type Given { Values Values, Failure Failure, Failing bool }
+
+// OutcomeOf is the Outcome g gives r: its failure when g fails and the
+// failure is in the row of r's operation, else the operation's value
+// from g. It is always an Outcome r's operation can have.
+func OutcomeOf(r Request, g Given) Outcome {
+	if g.Failing && inRow(OpOf(r), g.Failure) {
+		return Rejected{Failure: g.Failure}
+	}
+	match r {
+	case FetchRequest:
+		Done{Reply: FetchReply{Value: g.Values.Fetch}}
+	case ListRequest:
+		Done{Reply: ListReply{Value: g.Values.List}}
+	case RemoveRequest:
+		Done{Reply: RemoveReply{Value: g.Values.Remove}}
+	case CleanRequest:
+		Done{Reply: CleanReply{Value: g.Values.Clean}}
+	case PathRequest:
+		Done{Reply: PathReply{Value: g.Values.Path}}
+	}
+}
+
+func scripted(g Given, sent sync.Ref[[]Request]) Client {
+	Client{
+		opFetch: func(spec string, how repo.FetchHow) repo.Fetched fails repo.FetchFailed | repo.InvalidSpec {
+			sent.Update(func(rs []Request) []Request { rs.Append(FetchRequest{Spec: spec, How: how}) })
+			if g.Failing {
+				match g.Failure {
+				case FetchFailed as err:
+					return err.E
+				case InvalidSpec as err:
+					return err.E
+				case _:
+				}
+			}
+			g.Values.Fetch
+		},
+		opList: func(how repo.ListHow) repo.Listed {
+			sent.Update(func(rs []Request) []Request { rs.Append(ListRequest{How: how}) })
+			g.Values.List
+		},
+		opRemove: func(spec string) repo.Removed fails repo.InvalidSpec | repo.NotCached {
+			sent.Update(func(rs []Request) []Request { rs.Append(RemoveRequest{Spec: spec}) })
+			if g.Failing {
+				match g.Failure {
+				case InvalidSpec as err:
+					return err.E
+				case NotCached as err:
+					return err.E
+				case _:
+				}
+			}
+			g.Values.Remove
+		},
+		opClean: func(how repo.CleanHow) repo.Cleaned fails repo.NothingAsked | repo.BadSize {
+			sent.Update(func(rs []Request) []Request { rs.Append(CleanRequest{How: how}) })
+			if g.Failing {
+				match g.Failure {
+				case NothingAsked as err:
+					return err.E
+				case BadSize as err:
+					return err.E
+				case _:
+				}
+			}
+			g.Values.Clean
+		},
+		opPath: func(spec string) string fails repo.InvalidSpec | repo.NotCached {
+			sent.Update(func(rs []Request) []Request { rs.Append(PathRequest{Spec: spec}) })
+			if g.Failing {
+				match g.Failure {
+				case InvalidSpec as err:
+					return err.E
+				case NotCached as err:
+					return err.E
+				case _:
+				}
+			}
+			g.Values.Path
+		},
+	}
+}
+
+func callChecked(client CheckedClient, r Request) Outcome fails rpc.Transport {
+	match r {
+	case FetchRequest as x:
+		let v = FetchChecked(client, x.Spec, x.How) catch {
+		case repo.FetchFailed as e:
+			return Rejected{Failure: FetchFailed{E: e}}
+		case repo.InvalidSpec as e:
+			return Rejected{Failure: InvalidSpec{E: e}}
+		case rpc.Transport as t:
+			return t
+		}
+		Done{Reply: FetchReply{Value: v}}
+	case ListRequest as x:
+		let v = ListChecked(client, x.How) catch {
+		case rpc.Transport as t:
+			return t
+		}
+		Done{Reply: ListReply{Value: v}}
+	case RemoveRequest as x:
+		let v = RemoveChecked(client, x.Spec) catch {
+		case repo.InvalidSpec as e:
+			return Rejected{Failure: InvalidSpec{E: e}}
+		case repo.NotCached as e:
+			return Rejected{Failure: NotCached{E: e}}
+		case rpc.Transport as t:
+			return t
+		}
+		Done{Reply: RemoveReply{Value: v}}
+	case CleanRequest as x:
+		let v = CleanChecked(client, x.How) catch {
+		case repo.NothingAsked as e:
+			return Rejected{Failure: NothingAsked{E: e}}
+		case repo.BadSize as e:
+			return Rejected{Failure: BadSize{E: e}}
+		case rpc.Transport as t:
+			return t
+		}
+		Done{Reply: CleanReply{Value: v}}
+	case PathRequest as x:
+		let v = PathChecked(client, x.Spec) catch {
+		case repo.InvalidSpec as e:
+			return Rejected{Failure: InvalidSpec{E: e}}
+		case repo.NotCached as e:
+			return Rejected{Failure: NotCached{E: e}}
+		case rpc.Transport as t:
+			return t
+		}
+		Done{Reply: PathReply{Value: v}}
+	}
+}
+
+// CallIsTheOperation: Call(r) calls r's operation once, with r's
+// arguments, and answers its value or failure as r's own Outcome.
+law CallIsTheOperation(r Request, g Given) {
+	let want = OutcomeOf(r, g)
+	let sent = sync.NewRef[[]Request]([]Request{})
+	let got = with context { repo.Repos: scripted(g, sent) } { Call(r) }
+	got == want && sent.Get() == []Request{r}
+}
+
+// ClientIsCall: a direct Client and a CheckedClient over Call both
+// answer each call as the provider Call is bound to does.
+law ClientIsCall(r Request, g Given) {
+	let want = OutcomeOf(r, g)
+	let sent = sync.NewRef[[]Request]([]Request{})
+	let inner = scripted(g, sent)
+	let outer = NewClient(inner)
+	let got = with context { repo.Repos: outer } { Call(r) }
+	let sentChecked = sync.NewRef[[]Request]([]Request{})
+	let innerChecked = scripted(g, sentChecked)
+	let checked = NewCheckedClient(func(q Request) Outcome fails rpc.Transport {
+		with context { repo.Repos: innerChecked } { Call(q) }
+	})
+	let gotChecked = callChecked(checked, r) catch {
+	case rpc.Transport:
+		return false
+	}
+	got == want && sent.Get() == []Request{r} && gotChecked == want && sentChecked.Get() == []Request{r}
+}
+func tagObject(tag string, v json.Value) json.Value {
+	match v {
+	case json.Object as o:
+		let mut members = []json.Member{json.Member{Key: "_tag", Value: json.Str{Value: tag}}}
+		for m in o.Members {
+			members = members.Append(m)
+		}
+		json.Object{Members: members}
+	case json.Null, json.Boolean, json.Num, json.Str, json.Array:
+		v
+	}
+}
+
+func fitsJSON(raw json.Value, v json.Value) bool {
+	let s = jsonschema.Of(raw) catch {
+	case _:
+		return false
+	}
+	jsonschema.Conforms(s, v)
+}
+
+// ReplyFitsItsSchema: the outcome of r under g conforms to the JSON
+// schema of its operation's reply when done, and to that of its failure
+// when rejected.
+law ReplyFitsItsSchema(r Request, g Given) {
+	let o = OutcomeOf(r, g)
+	match o {
+	case Done as done:
+		match done.Reply {
+		case FetchReply as reply:
+			fitsJSON(ReplySchema(FetchOp), json.Literal(rpc.Encode(reply.Value)))
+		case ListReply as reply:
+			fitsJSON(ReplySchema(ListOp), json.Literal(rpc.Encode(reply.Value)))
+		case RemoveReply as reply:
+			fitsJSON(ReplySchema(RemoveOp), json.Literal(rpc.Encode(reply.Value)))
+		case CleanReply as reply:
+			fitsJSON(ReplySchema(CleanOp), json.Literal(rpc.Encode(reply.Value)))
+		case PathReply as reply:
+			fitsJSON(ReplySchema(PathOp), json.Literal(rpc.Encode(reply.Value)))
+		}
+	case Rejected as rejected:
+		match rejected.Failure {
+		case BadSize as failure:
+			fitsJSON(FailureSchema(rejected.Failure), tagObject("BadSize", json.Literal(rpc.Encode(failure.E))))
+		case FetchFailed as failure:
+			fitsJSON(FailureSchema(rejected.Failure), tagObject("FetchFailed", json.Literal(rpc.Encode(failure.E))))
+		case InvalidSpec as failure:
+			fitsJSON(FailureSchema(rejected.Failure), tagObject("InvalidSpec", json.Literal(rpc.Encode(failure.E))))
+		case NotCached as failure:
+			fitsJSON(FailureSchema(rejected.Failure), tagObject("NotCached", json.Literal(rpc.Encode(failure.E))))
+		case NothingAsked as failure:
+			fitsJSON(FailureSchema(rejected.Failure), tagObject("NothingAsked", json.Literal(rpc.Encode(failure.E))))
+		}
+	}
+}

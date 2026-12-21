@@ -4,6 +4,7 @@ import fs
 import http
 import io
 import okraport/cachefile
+import okraport/checkout
 import okraport/cli
 import okraport/how
 import okraport/keyfile
@@ -80,17 +81,21 @@ func main() fails os.Exit needs Ambient | go.Foreign {
 	}, process.Getenv("GITHUB_TOKEN"))
 	let kit = cli.SkillsSetup{Dir: skillfile.Dir(process.Getenv("SKILLS_DIR"), home), Home: homeText, Hub: hub, Search: []skillsh.Rewrite{skillsh.Rewrite{From: "https://skills.sh/", To: origin + "/search/"}}}
 	let tasks = taskfile.New(disk, disk, filepath.Join([]string{homeText, ".okra", "schedule", "tasks"}))
-	with context { keys.Store: keyfile.New(disk, disk, home), repo.Catalog: cachefile.New(disk, disk, dir), skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: exec.NewHost().InheritEnv(process.Environ()), http.Network: network } {
+	let runner = exec.NewHost().InheritEnv(process.Environ())
+	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))
+	let folder = with context { fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } { checkout.New(dir, transport) }
+	let repos = with context { repo.Catalog: cachefile.New(disk, disk, dir), repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
+	with context { keys.Store: keyfile.New(disk, disk, home), repo.Repos: repos, skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } {
 		// OKRA_PARITY_NOW (Unix milliseconds, whole seconds) freezes the
 		// clock, as the schedule reference's Date.now is frozen.
 		match try frozen(process.Getenv("OKRA_PARITY_NOW")) {
 		case Some[int64] as sec:
 			with context { time.Clock: time.NewManual(sec.Value) } {
-				try cli.Run(process.Args(), how.All(), cli.RepoSetup{Dir: dir, Transport: transport}, kit, imagehttp.Offline(origin))
+				try cli.Run(process.Args(), how.All(), kit, imagehttp.Offline(origin))
 			}
 		case None:
 			with context { time.Clock: time.NewHost() } {
-				try cli.Run(process.Args(), how.All(), cli.RepoSetup{Dir: dir, Transport: transport}, kit, imagehttp.Offline(origin))
+				try cli.Run(process.Args(), how.All(), kit, imagehttp.Offline(origin))
 			}
 		}
 	}

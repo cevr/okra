@@ -1,0 +1,5 @@
+kind api
+generator ergo gen api
+subject okraport/repo.Repos
+contract sha256:b8ae640d94fd31725fbc148444879c870b3a81089b9f98cdab5f596e6439750d
+digest sha256:591ed765154a966092f7eaacb7fb70dc42057d73be01d264286c567ad8983b9b

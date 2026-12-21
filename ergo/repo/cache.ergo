@@ -1,0 +1,290 @@
+import scope
+import slices
+import strconv
+import strings
+import time
+
+// Note is a step of a fetch, told before the step's work starts: a
+// download may take minutes, and its answer comes only at the end.
+type Note = Refetching{Spec Spec} | Fetching{Spec Spec} | Refreshing{Spec Spec} | RefreshFailed{Spec Spec}
+
+// Progress hears the steps of a fetch while it runs.
+type Progress {
+	Tell(n Note),
+}
+
+// Silent is the Progress that nobody hears.
+type Silent {} implements Progress
+
+func Tell(_ Silent, _ Note) {}
+
+// RefreshRefused is a clone git did not update.
+type RefreshRefused {}
+
+// Checkouts is where the sources are: the folders the index names.
+type Checkouts {
+	// Open makes the place the checkouts are in.
+	Open(),
+	// Place is where the source of spec goes.
+	Place(spec Spec) string,
+	// Download puts the source of spec at path.
+	Download(spec Spec, path string) fails FetchFailed,
+	// IsClone is whether path is a git clone.
+	IsClone(path string) bool,
+	// Refresh updates the clone at path from its remote.
+	Refresh(path string) fails RefreshRefused,
+	// Describe is the git description of the clone at path.
+	Describe(path string) string,
+	// Measure is the bytes under path.
+	Measure(path string) int,
+	// Drop removes path; one the host will not remove stays.
+	Drop(path string),
+	// Clear removes every checkout, in the index or not.
+	Clear(),
+}
+
+// Cache is Repos over an index, the checkouts, a clock and a Progress.
+type Cache { held Context[Catalog | Checkouts | Progress | time.Clock] } implements Repos
+
+func New() Cache needs Catalog | Checkouts | Progress | time.Clock { Cache{held: scope.InForce[Catalog | Checkouts | Progress | time.Clock]()} }
+
+// UnusedDays is how long a repository stays unused before a fetch removes it.
+let UnusedDays = 30
+let dayMillis int64 = 86400000
+
+// Fetch implements Repos.Fetch on Cache.
+func Fetch(c Cache, spec string, how FetchHow) Fetched fails InvalidSpec | FetchFailed {
+	with c.held {
+		Checkouts.Open()
+		let s = try Parse(spec)
+		let (path, sizeBytes, ref, came) = try obtain(s, how.Force)
+		Fetched{Spec: s, Path: path, SizeBytes: sizeBytes, Ref: ref, Came: came, Pruned: prune()}
+	}
+}
+
+// obtain is the fetch of s and its index entry.
+func obtain(s Spec, force bool) (string, int, Option[string], Came) fails FetchFailed needs Catalog | Checkouts | Progress | time.Clock {
+	let path = Checkouts.Place(s)
+	match Find(Catalog.Load(), s) {
+	case None:
+	case Some[Entry] as found:
+		let e = found.Value
+		let clone = Checkouts.IsClone(e.Path)
+		if force {
+			Progress.Tell(Refetching{Spec: s})
+			forget(s, e.Path)
+		} else if clone {
+			let came = if s.Version == None {
+				Progress.Tell(Refreshing{Spec: s})
+				Checkouts.Refresh(e.Path) catch {
+				case RefreshRefused:
+					Progress.Tell(RefreshFailed{Spec: s})
+				}
+				Refreshed
+			} else {
+				Kept
+			}
+			let size = Checkouts.Measure(e.Path)
+			let ref = Checkouts.Describe(e.Path)
+			save(Add(Catalog.Load(), Entry{Spec: s, FetchedAt: e.FetchedAt, LastAccessedAt: iso(), SizeBytes: size, Path: e.Path}))
+			return (e.Path, size, Some[string]{Value: ref}, came)
+		} else {
+			save(Touch(Catalog.Load(), s, iso()))
+			return (e.Path, e.SizeBytes, None, Kept)
+		}
+	}
+	Progress.Tell(Fetching{Spec: s})
+	try Checkouts.Download(s, path)
+	let size = Checkouts.Measure(path)
+	let ref = if Checkouts.IsClone(path) { Some[string]{Value: Checkouts.Describe(path)} } else { None }
+	let stamp = iso()
+	save(Add(Catalog.Load(), Entry{Spec: s, FetchedAt: stamp, LastAccessedAt: stamp, SizeBytes: size, Path: path}))
+	(path, size, ref, Downloaded)
+}
+
+// List implements Repos.List on Cache.
+func List(c Cache, how ListHow) Listed {
+	with c.held {
+		Checkouts.Open()
+		let kept = slices.Filter(Catalog.Load().Entries, func(e Entry) bool {
+			match how.Registry {
+			case None:
+				true
+			case Some[Registry] as r:
+				e.Spec.Registry == r.Value
+			}
+		})
+		let sorted = match how.Sort {
+		case Size:
+			SortLike(kept, func(a Entry, b Entry) Option[int64] { Some[int64]{Value: int64(b.SizeBytes - a.SizeBytes)} })
+		case Name:
+			SortLike(kept, func(a Entry, b Entry) Option[int64] { Some[int64]{Value: int64(Collate(a.Spec.Name, b.Spec.Name))} })
+		case Date:
+			SortLike(kept, dateOrder)
+		}
+		Listed{Repos: sorted, Total: len(sorted), TotalSize: total(sorted)}
+	}
+}
+
+// Remove implements Repos.Remove on Cache.
+func Remove(c Cache, spec string) Removed fails InvalidSpec | NotCached {
+	with c.held {
+		Checkouts.Open()
+		let s = try Parse(spec)
+		let e = try held(s)
+		forget(s, e.Path)
+		Removed{Spec: s, Entry: e}
+	}
+}
+
+// Path implements Repos.Path on Cache.
+func Path(c Cache, spec string) string fails InvalidSpec | NotCached {
+	with c.held {
+		Checkouts.Open()
+		let e = try held(try Parse(spec))
+		e.Path
+	}
+}
+
+// Clean implements Repos.Clean on Cache.
+func Clean(c Cache, how CleanHow) Cleaned fails NothingAsked | BadSize {
+	with c.held {
+		Checkouts.Open()
+		if !how.All && how.Days == None && how.MaxSize == None { return NothingAsked }
+		let entries = Catalog.Load().Entries
+		let chosen = if how.All || len(entries) == 0 { entries } else { try picked(entries, how) }
+		if !how.DryRun && len(entries) > 0 {
+			if how.All {
+				Checkouts.Clear()
+				save(EmptyIndex())
+			} else {
+				for e in chosen { forget(e.Spec, e.Path) }
+			}
+		}
+		Cleaned{Cached: len(entries), Chosen: chosen, Freed: total(chosen)}
+	}
+}
+
+// picked is the entries that Days and MaxSize both choose.
+func picked(entries []Entry, how CleanHow) []Entry fails BadSize needs time.Clock {
+	let mut chosen = entries
+	match how.Days {
+	case None:
+	case Some[int] as d:
+		let cutoff = now() - int64(d.Value)*dayMillis
+		chosen = slices.Filter(chosen, func(e Entry) bool { stale(e, cutoff) })
+	}
+	match how.MaxSize {
+	case None:
+	case Some[string] as text:
+		match ParseSize(text.Value) {
+		case None:
+			return BadSize{Text: text.Value}
+		case Some[float64] as limit:
+			chosen = slices.Filter(chosen, func(e Entry) bool { float64(e.SizeBytes) > limit.Value })
+		}
+	}
+	chosen
+}
+
+// prune removes the entries unused for UnusedDays and counts them.
+func prune() int needs Catalog | Checkouts | time.Clock {
+	let cutoff = now() - int64(UnusedDays)*dayMillis
+	let mut pruned = 0
+	for e in Catalog.Load().Entries {
+		if stale(e, cutoff) {
+			forget(e.Spec, e.Path)
+			pruned = pruned + 1
+		}
+	}
+	pruned
+}
+
+func held(s Spec) Entry fails NotCached needs Catalog {
+	match Find(Catalog.Load(), s) {
+	case None:
+		NotCached{Spec: s}
+	case Some[Entry] as e:
+		e.Value
+	}
+}
+
+// forget removes the checkout at path and the entries of s.
+func forget(s Spec, path string) needs Catalog | Checkouts {
+	Checkouts.Drop(path)
+	let current = Catalog.Load()
+	if Has(current, s) { save(Without(current, s)) }
+}
+
+func save(i Index) needs Catalog {
+	// The reference logs a refused write as a warning and goes on.
+	Catalog.Save(i) catch {
+	case SaveFailed:
+	}
+}
+
+func now() int64 needs time.Clock  { NowMillis(time.Clock.Now()) }
+func iso() string needs time.Clock { Iso(time.Clock.Now()) }
+
+// stale is whether an entry was last used before cutoff; an unreadable
+// date is NaN in the reference, and NaN is never before anything.
+func stale(e Entry, cutoff int64) bool {
+	match Millis(e.LastAccessedAt) {
+	case None:
+		false
+	case Some[int64] as ms:
+		ms.Value < cutoff
+	}
+}
+
+func total(entries []Entry) int {
+	let mut sum = 0
+	for e in entries { sum = sum + e.SizeBytes }
+	sum
+}
+
+// dateOrder is Date.parse(b) - Date.parse(a); None is NaN.
+func dateOrder(a Entry, b Entry) Option[int64] {
+	match Millis(a.LastAccessedAt) {
+	case None:
+		None
+	case Some[int64] as x:
+		match Millis(b.LastAccessedAt) {
+		case None:
+			None
+		case Some[int64] as y:
+			Some[int64]{Value: y.Value - x.Value}
+		}
+	}
+}
+
+// ParseSize is a size: /^(\d+(?:\.\d+)?)\s*(B|K|KB|M|MB|G|GB)?$/i.
+func ParseSize(text string) Option[float64] {
+	let mut i = 0
+	for i < len(text) && text[i] >= '0' && text[i] <= '9' { i = i + 1 }
+	if i == 0 { return None }
+	if i < len(text) && text[i] == '.' {
+		let mut j = i + 1
+		for j < len(text) && text[j] >= '0' && text[j] <= '9' { j = j + 1 }
+		if j > i+1 { i = j }
+	}
+	let value = strconv.ParseFloat(text[:i]) catch {
+	case _:
+		return None
+	}
+	// White space may separate the number and the unit; nothing may follow.
+	let unit = strings.ToUpper(TrimStart(text[i:]))
+	let factor = match unit {
+	case "", "B":
+		1.0
+	case "K", "KB":
+		1024.0
+	case "M", "MB":
+		1048576.0
+	case "G", "GB":
+		1073741824.0
+	case _:
+		return None
+	}
+	Some[float64]{Value: value * factor}
+}
