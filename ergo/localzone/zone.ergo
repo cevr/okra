@@ -5,7 +5,7 @@ import go time
 // Read is the Unix time in milliseconds of a local wall clock time (its
 // fields counted as UTC milliseconds) in the zone TZ names (Zone, Instant),
 // or None when TZ names no carried zone.
-func Read(wall int64) Option[int64] needs go.Foreign {
+func Read(wall int64) Option[int64] needs go.Foreign | Ambient {
 	match Zone() {
 	case None:
 		None
@@ -28,7 +28,7 @@ func Read(wall int64) Option[int64] needs go.Foreign {
 // The data of a carried name is read from the host's zoneinfo first, then
 // from the carried tzdata (time.LoadLocation; `import go time/tzdata` in
 // each main).
-func Zone() Option[go.Ref[time.Location]] needs go.Foreign {
+func Zone() Option[go.Ref[time.Location]] needs go.Foreign | Ambient {
 	let (tz, set) = os.LookupEnv("TZ")
 	if !set || !olsonShaped(tz) { return Host() }
 	let name = match Carried(tz) {
@@ -47,7 +47,7 @@ func Zone() Option[go.Ref[time.Location]] needs go.Foreign {
 // Host is the host's own zone: the zone data in the file /etc/localtime,
 // read here because Go's time.Local reads TZ first. It is UTC when that
 // file is missing or holds no zone data, as Go's time.Local is.
-func Host() Option[go.Ref[time.Location]] needs go.Foreign {
+func Host() Option[go.Ref[time.Location]] needs go.Foreign | Ambient {
 	let data = os.ReadFile("/etc/localtime") catch {
 	case go.Error:
 		return time.FixedZone("UTC", 0)

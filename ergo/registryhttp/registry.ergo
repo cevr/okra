@@ -171,7 +171,7 @@ func cloned(info Option[RepoInfo], dest string, version string) bool needs exec.
 	}
 }
 
-func extract(t Transport, url string, dest string, registry string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign {
+func extract(t Transport, url string, dest string, registry string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign | Ambient {
 	let response = try get(t, url, []http.Field{})
 	if response.Status != 200 { return registryError(registry, "download-tarball", "HTTP \(response.Status)") }
 	let result = exec.Runner.Run(exec.New("tar", []string{"-xzf", "-", "-C", dest, "--strip-components=1"}).WithStdin(response.Body)) catch {
@@ -225,7 +225,7 @@ func stringRecord(v json.Value, key string) Map[string, string] fails jsview.Inv
 	out
 }
 
-func npm(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign {
+func npm(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign | Ambient {
 	let version = match spec.Version {
 	case None:
 		"latest"
@@ -268,7 +268,7 @@ func npm(t Transport, spec repo.Spec, dest string) fails Failed needs http.Netwo
 	try extract(t, tarball, dest, "npm")
 }
 
-func pypi(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign {
+func pypi(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign | Ambient {
 	let url = match spec.Version {
 	case None:
 		"https://pypi.org/pypi/" + spec.Name + "/json"
@@ -335,7 +335,7 @@ func crateShape(doc json.Value) CrateShape fails jsview.Invalid {
 	CrateShape{Repository: try jsview.OptionalText(crate, "repository"), Homepage: try jsview.OptionalText(crate, "homepage"), Versions: versions}
 }
 
-func crates(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign {
+func crates(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | go.Foreign | Ambient {
 	let doc = try metadata(t, "crates", "https://crates.io/api/v1/crates/"+spec.Name, []http.Field{http.Field{Name: "User-Agent", Value: "repo-cli/1.0.0"}})
 	let shape = crateShape(doc) catch {
 	case jsview.Invalid:
@@ -379,7 +379,7 @@ func crates(t Transport, spec repo.Spec, dest string) fails Failed needs http.Ne
 
 // Fetch puts the source of spec at dest: a shallow clone of its
 // repository at the version's tag, else the registry's tarball.
-func Fetch(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | go.Foreign {
+func Fetch(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | go.Foreign | Ambient {
 	cachefile.Ensure(dest)
 	match spec.Registry {
 	case repo.GitHub:

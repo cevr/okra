@@ -24,7 +24,7 @@ func Dir(skillsDir Option[string], home Option[string]) string {
 }
 
 // Store keeps the lock in .skill-lock.json of the skills folder.
-type Store { files fs.Files, writes fs.Writes, dir string }
+type Store { files fs.Files, writes fs.Writes, dir string } implements skills.Locks
 
 func New(files fs.Files, writes fs.Writes, dir string) Store { Store{files: files, writes: writes, dir: dir} }
 
@@ -137,14 +137,14 @@ func walkInto(path string, prefix string, hidden bool) []skills.File needs fs.Fi
 
 // RemoveTree removes path and everything under it through Go's
 // os.RemoveAll, which removes a link and never what it points at.
-func RemoveTree(path string) needs go.Foreign {
+func RemoveTree(path string) needs go.Foreign | Ambient {
 	os.RemoveAll(path) catch {
 	case go.Error:
 	}
 }
 
 // Cwd is the working folder through Go's os.Getwd, "." when it fails.
-func Cwd() string needs go.Foreign {
+func Cwd() string needs go.Foreign | Ambient {
 	os.Getwd() catch {
 	case go.Error:
 		"."
@@ -169,7 +169,7 @@ func Install(dir string, name string, files []skills.File) needs fs.Writes {
 }
 
 // Sync replaces dir/name with files.
-func Sync(dir string, name string, files []skills.File) needs fs.Files | fs.Writes | go.Foreign {
+func Sync(dir string, name string, files []skills.File) needs fs.Files | fs.Writes | go.Foreign | Ambient {
 	let folder = filepath.Join([]string{dir, name})
 	if Exists(folder) { RemoveTree(folder) }
 	Install(dir, name, files)

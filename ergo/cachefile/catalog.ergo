@@ -3,7 +3,7 @@ import fs
 import okraport/repo
 
 // Store keeps the repo index in metadata.json of the cache folder.
-type Store { files fs.Files, writes fs.Writes, dir string }
+type Store { files fs.Files, writes fs.Writes, dir string } implements repo.Catalog
 
 func New(files fs.Files, writes fs.Writes, dir string) Store { Store{files: files, writes: writes, dir: dir} }
 

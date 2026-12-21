@@ -40,7 +40,7 @@ repo commands, so each session is the first guard of its seam.
 ## O3: skills (`bun parity/skills-mutants.ts`; every mutant runs, all failures are listed at the end)
 
 No earlier test reaches the skills commands. The three prompt mutants are
-killed by the scripted-key tests in `ergo/cli/skills_add_test.ergo`; a process
+killed by the scripted-key tests in `ergo/cli/skills_add.ergo`; a process
 case cannot reach them, because a process case has no terminal.
 
 - `installed-choice-installs` (test AddMarksOnlyWhatIsNotInstalled): an installed skill marked in the multi-select is not installed again.

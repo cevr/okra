@@ -31,7 +31,7 @@ func webFetch(url string) webGot needs http.Network {
 		return WebFailed{Cause: "HTTP \(s.Status)"}
 	case http.SinkFailed:
 		return WebFailed{Cause: "larger than \(webLimit) bytes; a skill file is one SKILL.md"}
-	case http.RequestFailed, http.OriginRefused, http.RedirectLimit:
+	case http.RequestFailed, http.OriginRefused, http.RedirectLimit, http.Denied:
 		return WebFailed{Cause: "Transport error (GET " + url + ")"}
 	}
 	WebResponse{Response: http.Response{Status: response.Status, Header: response.Header, Body: body.Get()}}

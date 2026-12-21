@@ -47,7 +47,7 @@ func fallbackName(skillDir string, repo string) string {
 
 func skillMdPathFor(skillDir string) string { if skillDir == "" { "SKILL.md" } else { skillDir + "/SKILL.md" } }
 
-func installFromRepo(setup SkillsSetup, i FromRepo) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign {
+func installFromRepo(setup SkillsSetup, i FromRepo) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign | Ambient {
 	let files = try github.FetchSkillDir(setup.Hub, i.Owner, i.Repo, i.SkillDir, orDefault(i.Ref))
 	let mut fm Option[skills.Frontmatter] = None
 	for f in files {
@@ -63,7 +63,7 @@ func installFromRepo(setup SkillsSetup, i FromRepo) Added fails skills.Failed ne
 	Added{Name: name, Source: i.Source, SkillPath: skillMdPathFor(i.SkillDir), Ref: i.Ref, Hash: skills.Hash(files)}
 }
 
-func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed needs fs.Files | fs.Writes | go.Foreign {
+func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed needs fs.Files | fs.Writes | go.Foreign | Ambient {
 	let abs = skills.Resolve(cwd(), path)
 	let md = abs + "/SKILL.md"
 	if !skillfile.Exists(md) { return skills.NoSkills("No SKILL.md found in " + abs) }
@@ -84,13 +84,13 @@ func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed
 
 // installFromWeb writes the skill file fetched while planning: the
 // response was a skill file, so nothing is fetched twice.
-func installFromWeb(setup SkillsSetup, w FromWeb) Added needs fs.Files | fs.Writes | go.Foreign {
+func installFromWeb(setup SkillsSetup, w FromWeb) Added needs fs.Files | fs.Writes | go.Foreign | Ambient {
 	let files = webFiles(w.Skill.Content)
 	skillfile.Sync(setup.Dir, w.Skill.Name, files)
 	Added{Name: w.Skill.Name, Source: w.URL, SkillPath: "SKILL.md", Ref: None, Hash: skills.Hash(files)}
 }
 
-func runInstall(setup SkillsSetup, i Install) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign {
+func runInstall(setup SkillsSetup, i Install) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign | Ambient {
 	match i {
 	case FromRepo as r:
 		try installFromRepo(setup, r)
@@ -102,6 +102,57 @@ func runInstall(setup SkillsSetup, i Install) Added fails skills.Failed needs fs
 }
 
 type choice { Name string, Install Install, Installed bool }
+
+// Mutants: installed-choice-installs (the filter on Installed removed),
+// installed-not-labelled (the label suffix removed).
+test AddMarksOnlyWhatIsNotInstalled {
+	let choices = []choice{folder("a", true), folder("b", false), folder("c", false)}
+	let space = term.Char{Text: " "}
+	let r = picking([]term.Key{space, term.Down, term.Down, space, term.Return}, choices)
+	assert r.Failure == ""
+	assert strings.Join(r.Names, ",") == "c"
+	assert strings.Contains(r.Prompts, "Select skills to install from ./src") && strings.Contains(r.Prompts, "a (installed)")
+}
+
+type picked { Names []string, Prompts string, Failure string }
+
+func folder(name string, installed bool) choice { choice{Name: name, Install: FromFolder{Path: "./" + name}, Installed: installed} }
+
+func picking(keys []term.Key, choices []choice) picked {
+	let prompts = io.NewRecorder()
+	let terminal = term.NewScript(keys, term.Window{Cols: 80, Rows: 24})
+	let got = with context { term.Terminal: terminal, io.Stderr: prompts } { attemptChoose(choices) }
+	picked{Names: got.Names, Prompts: prompts.Text(), Failure: got.Failure}
+}
+
+func attemptChoose(choices []choice) picked needs term.Terminal | io.Stderr {
+	let plans = choose("Select skills to install from ./src", choices) catch {
+	case prompt.NotInteractive:
+		return picked{Names: []string{}, Prompts: "", Failure: "not interactive"}
+	case prompt.Cancelled:
+		return picked{Names: []string{}, Prompts: "", Failure: "cancelled"}
+	case io.ReadFailed as e:
+		return picked{Names: []string{}, Prompts: "", Failure: "read: " + e.Reason}
+	}
+	let mut names = []string{}
+	for p in plans { names = names.Append(p.Display) }
+	picked{Names: names, Prompts: "", Failure: ""}
+}
+
+// Mutants: empty-answer-accepted (the minimum of one dropped: an empty
+// answer installs nothing).
+test AddAsksAgainUntilOneIsChosen {
+	let choices = []choice{folder("a", false), folder("b", false)}
+	let r = picking([]term.Key{term.Return, term.Down, term.Char{Text: " "}, term.Return}, choices)
+	assert r.Failure == ""
+	assert strings.Join(r.Names, ",") == "b"
+	// Two prompts ended (each ends with a carriage return and line feed).
+	assert strings.Count(r.Prompts, "\r\n") == 2
+	let all = picking([]term.Key{term.Return}, []choice{folder("a", true), folder("b", true)})
+	assert all.Failure == "" && len(all.Names) == 0
+	let gone = picking([]term.Key{term.Escape}, choices)
+	assert gone.Failure == "cancelled"
+}
 
 // choose is the reference's selectFrom: one candidate installs unless it is
 // there already; more than one opens a multi-select (std prompt) whose
@@ -186,7 +237,7 @@ func planRepoSkill(setup SkillsSetup, owner string, repo string, skill string) [
 	return skills.NotFound("Skill not found: " + skill)
 }
 
-func planFolder(setup SkillsSetup, l skills.LocalPath, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | go.Foreign | io.Stderr | term.Terminal {
+func planFolder(setup SkillsSetup, l skills.LocalPath, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | go.Foreign | io.Stderr | term.Terminal | Ambient {
 	let mut choices = []choice{}
 	for c in try localCandidates(setup, l.Path) { choices = choices.Append(choice{Name: c.Name, Install: FromFolder{Path: c.Path}, Installed: contains(have.Names, skills.Kebab(c.Name))}) }
 	try choose("Select skills to install from "+l.Path, choices)
@@ -222,7 +273,7 @@ func planSearch(setup SkillsSetup, query string) []plan fails skills.Failed need
 	}
 }
 
-func planSource(setup SkillsSetup, input string, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | http.Network | exec.Runner | io.Stderr | Scheduler | go.Foreign | term.Terminal {
+func planSource(setup SkillsSetup, input string, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | http.Network | exec.Runner | io.Stderr | Scheduler | go.Foreign | term.Terminal | Ambient {
 	match skills.ParseSource(input) {
 	case skills.GitHubRepo as g:
 		try planRepo(setup, g, have)
@@ -242,7 +293,7 @@ type keyed { Key string, Install Install }
 type sourceNote { Source string, Note string }
 type installed { Key string, Added Option[Added], Note string }
 
-func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr | go.Foreign | term.Terminal {
+func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr | go.Foreign | term.Terminal | Ambient {
 	let have = try loadInstalled(setup)
 	let mut items = []keyed{}
 	let mut seen = Map[string, int]{}
@@ -269,7 +320,7 @@ func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | prompt
 		if len(planFailures) == 0 { io.Stdout.Println("Nothing to install.") }
 		return
 	}
-	let results = tasks.Transform(items, 5, func(k keyed) installed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | io.Stderr | go.Foreign {
+	let results = tasks.Transform(items, 5, func(k keyed) installed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | io.Stderr | go.Foreign | Ambient {
 		let done = runInstall(setup, k.Install) catch {
 		case skills.Failed as f:
 			io.Stderr.Eprintln(skills.ProgressLine(k.Key, "failed"))

@@ -82,7 +82,7 @@ func Size(path string) int needs fs.Files {
 // RemoveFailed is a tree the host would not remove.
 type RemoveFailed { Path string }
 
-func Remove(path string) fails RemoveFailed needs fs.Files | go.Foreign {
+func Remove(path string) fails RemoveFailed needs fs.Files | go.Foreign | Ambient {
 	if !Exists(path) { return }
 	os.RemoveAll(path) catch {
 	case go.Error:
@@ -91,7 +91,7 @@ func Remove(path string) fails RemoveFailed needs fs.Files | go.Foreign {
 }
 
 // Clear empties the cache folder and makes it again.
-func Clear(dir string) fails RemoveFailed needs fs.Files | fs.Writes | go.Foreign {
+func Clear(dir string) fails RemoveFailed needs fs.Files | fs.Writes | go.Foreign | Ambient {
 	if !Exists(dir) { return }
 	try Remove(dir)
 	Ensure(dir)

@@ -86,7 +86,7 @@ func Items(v json.Value) []json.Value fails Invalid {
 func Integer(v json.Value) int fails Invalid {
 	match v {
 	case json.Num as n:
-		let spelled = json.Wire(n)
+		let spelled = n.Wire()
 		strconv.Atoi(spelled) catch {
 		case _:
 			let f = strconv.ParseFloat(spelled) catch {
