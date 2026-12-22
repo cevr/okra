@@ -1,26 +1,39 @@
-// Offline lifecycle driver. Its scheduler expires only after the fake
-// agent reports that both file sinks have received their partial bytes.
-// No host deadline or settling sleep decides when to stop the agent.
+// Offline lifecycle driver. Its scheduler arms the agent's deadline only
+// after the fake agent reports that both file sinks have received their
+// partial bytes, so a 1 ms limit ends the agent with the sinks written.
+// No settling sleep decides when to stop the agent.
 import exec
 import fs
 import okraport/cli
 import okraport/counsel
 import os
+import sync
 import time
 
-type ReadyDeadline { Runner exec.Runner, Files fs.Files, FIFO string, Events string, Errors string }
+type ReadyDeadline { Inner LiveScheduler, Runner exec.Runner, Files fs.Files, Dir string, Seen sync.Ref[bool] } implements Scheduler
 
-func Sleep(g ReadyDeadline, _ duration) {
-	let ready = g.Runner.Run(exec.New("cat", []string{g.FIFO})) catch {
+func Sleep(g ReadyDeadline, d duration) { g.Inner.Sleep(d) }
+
+// Alarms is the host's timers, given out once the live sinks are checked.
+func Alarms(g ReadyDeadline) AlarmClock {
+	if !g.Seen.Get() {
+		g.Seen.Set(true)
+		checkSinks(g)
+	}
+	g.Inner.Alarms()
+}
+
+func checkSinks(g ReadyDeadline) {
+	let ready = g.Runner.Run(exec.New("cat", []string{g.Dir + "/ready"})) catch {
 	case _:
 		Unreachable("fake readiness reader did not start")
 	}
 	if ready.Status != 0 || ready.Stdout != "ready" { Unreachable("fake readiness event missing") }
-	let events = g.Files.ReadFile(g.Events) catch {
+	let events = g.Files.ReadFile(g.Dir + "/events") catch {
 	case _:
 		Unreachable("live events file missing")
 	}
-	let errors = g.Files.ReadFile(g.Errors) catch {
+	let errors = g.Files.ReadFile(g.Dir + "/errors") catch {
 	case _:
 		Unreachable("live stderr file missing")
 	}
@@ -28,13 +41,13 @@ func Sleep(g ReadyDeadline, _ duration) {
 }
 
 func main() needs Ambient | Console {
-	let args = os.NewHost().Args()
-	let dir = args[0]
-	let runner = exec.NewHost()
+	let process = os.NewHost()
+	let dir = process.Args()[0]
+	let runner = exec.NewHost().InheritEnv(process.Environ())
 	let disk = fs.NewHost()
-	let deadline = ReadyDeadline{Runner: runner, Files: disk, FIFO: dir + "/ready", Events: dir + "/events", Errors: dir + "/errors"}
+	let deadline = ReadyDeadline{Inner: NewLiveScheduler(), Runner: runner, Files: disk, Dir: dir, Seen: sync.NewRef(false)}
 	let result = with context { exec.Runner: runner, fs.Writes: disk, Scheduler: deadline, time.Clock: time.NewHost() } {
-		cli.ExecuteAgent(counsel.Invocation{Cmd: dir + "/agent", Args: []string{}, Cwd: dir, Model: "fixture"}, dir+"/events", dir+"/errors", 3600s)
+		cli.ExecuteAgent(counsel.Invocation{Cmd: dir + "/agent", Args: []string{}, Cwd: dir, Model: "fixture"}, dir+"/events", dir+"/errors", 1ms)
 	} catch {
 	case counsel.Failed as e:
 		Unreachable(e.Code + ": " + e.Message)

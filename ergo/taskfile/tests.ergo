@@ -1,4 +1,5 @@
 import fstest
+import okraport/schedule
 
 // NewMemory is a Store over an isolated in-memory file system: the laws
 // of schedule.Tasks run here, never against an owner's folder.
@@ -9,3 +10,5 @@ func NewMemory() Store {
 	}
 	New(memory, memory, "tasks")
 }
+
+let inMemory = context { schedule.Tasks: NewMemory() }

@@ -268,7 +268,7 @@ func suffix() string needs Random {
 }
 
 // RunCounsel sends the prompt to the opposite agent and records the run.
-func RunCounsel(c CounselCommand, setup imagehttp.Setup) fails counsel.Failed | BadFileFlag | os.Exit needs fs.Files | fs.Writes | os.Process | io.Stdin | io.Stdout | io.Stderr | exec.Runner | http.Network | time.Clock | Random | Scheduler | go.Foreign {
+func RunCounsel(c CounselCommand, setup imagehttp.Setup) fails counsel.Failed | BadFileFlag | os.Exit needs fs.Files | fs.Writes | os.Process | io.Stdin | io.Stdout | io.Stderr | exec.Runner | http.Network | time.Clock | Random | Scheduler | go.Foreign | Ambient {
 	let dir = workdir.Cwd()
 	try checkFile(c, dir)
 	let mut stdin Option[string] = None

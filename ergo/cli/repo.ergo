@@ -39,7 +39,7 @@ func save(i repo.Index) needs repo.Catalog {
 	}
 }
 
-func removeTree(path string) needs fs.Files | go.Foreign {
+func removeTree(path string) needs fs.Files | go.Foreign | Ambient {
 	cachefile.Remove(path) catch {
 	case cachefile.RemoveFailed:
 	}
@@ -59,7 +59,7 @@ func stale(e repo.Entry, cutoff int64) bool {
 	}
 }
 
-func autoPrune() needs repo.Catalog | fs.Files | time.Clock | io.Stderr | go.Foreign {
+func autoPrune() needs repo.Catalog | fs.Files | time.Clock | io.Stderr | go.Foreign | Ambient {
 	let index = repo.Catalog.Load()
 	if len(index.Entries) == 0 { return }
 	let cutoff = now() - int64(autoPruneDays)*dayMillis
@@ -86,7 +86,7 @@ func fetchJSON(path string, size int, ref Option[string], fresh bool) string {
 	"{\"path\":" + repo.Quote(path) + ",\"size\":\(size),\"ref\":" + refText + ",\"fresh\":" + (if fresh { "true" } else { "false" }) + "}"
 }
 
-func fetchRepo(c FetchRepo, setup RepoSetup) fails RepoError needs repo.Catalog | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | io.Stdout | io.Stderr | go.Foreign {
+func fetchRepo(c FetchRepo, setup RepoSetup) fails RepoError needs repo.Catalog | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | io.Stdout | io.Stderr | go.Foreign | Ambient {
 	let spec = try parseSpec(c.Spec)
 	let label = repo.Text(spec)
 	let existing = repo.Find(repo.Catalog.Load(), spec)
@@ -211,7 +211,7 @@ func listRepos(c ListRepos) needs repo.Catalog | time.Clock | io.Stdout | io.Std
 	io.Stdout.Println("Total: " + repo.FormatBytes(total(sorted)))
 }
 
-func removeRepo(c RemoveRepo) fails RepoError needs repo.Catalog | fs.Files | io.Stdout | io.Stderr | go.Foreign {
+func removeRepo(c RemoveRepo) fails RepoError needs repo.Catalog | fs.Files | io.Stdout | io.Stderr | go.Foreign | Ambient {
 	let spec = try parseSpec(c.Spec)
 	let index = repo.Catalog.Load()
 	match repo.Find(index, spec) {
@@ -258,7 +258,7 @@ func ParseSize(text string) Option[float64] {
 	Some[float64]{Value: value * factor}
 }
 
-func cleanRepos(c CleanRepos, setup RepoSetup) fails RepoError needs repo.Catalog | fs.Files | fs.Writes | time.Clock | io.Stdout | io.Stderr | go.Foreign {
+func cleanRepos(c CleanRepos, setup RepoSetup) fails RepoError needs repo.Catalog | fs.Files | fs.Writes | time.Clock | io.Stdout | io.Stderr | go.Foreign | Ambient {
 	if !c.All && c.Days == None && c.MaxSize == None { return RepoError{Code: "MISSING_FLAGS", Message: "Specify --days, --max-size, or --all"} }
 	let entries = repo.Catalog.Load().Entries
 	if len(entries) == 0 {
@@ -335,7 +335,7 @@ func repoPath(c RepoPath) fails RepoError needs repo.Catalog | io.Stdout {
 
 // RunRepo runs one repo command. The cache folder exists before any
 // command runs, as the reference's service layer makes it.
-func RunRepo(c RepoCommand, setup RepoSetup) fails RepoError needs repo.Catalog | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | io.Stdout | io.Stderr | go.Foreign {
+func RunRepo(c RepoCommand, setup RepoSetup) fails RepoError needs repo.Catalog | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | io.Stdout | io.Stderr | go.Foreign | Ambient {
 	cachefile.Ensure(setup.Dir)
 	match c {
 	case FetchRepo as f:

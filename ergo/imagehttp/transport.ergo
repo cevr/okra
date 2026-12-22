@@ -1,3 +1,4 @@
+import config
 import base64
 import fs
 import http
@@ -20,7 +21,7 @@ func origin(url string) string {
 func credentials(url string, fields []http.Field) []http.Credential fails image.Failed {
 	let mut out = []http.Credential{}
 	for f in fields {
-		let c = http.ForOrigin(origin(url), f) catch {
+		let c = http.ForOrigin(origin(url), f.Name, config.NewRedacted(f.Value)) catch {
 		case _:
 			let _ = try image.Fail("GENERATION_FAILED", "Invalid image service origin")
 			return []http.Credential{}

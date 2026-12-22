@@ -1,3 +1,4 @@
+import config
 import exec
 import hex
 import http
@@ -57,7 +58,7 @@ func credentials(h Hub) []http.Credential {
 			for s in seen { if s == o { again = true } }
 			if again { continue }
 			seen = seen.Append(o)
-			let c = http.ForOrigin(o, http.Field{Name: "Authorization", Value: "token " + t.Value}) catch {
+			let c = http.ForOrigin(o, "Authorization", config.NewRedacted("token "+t.Value)) catch {
 			case http.InvalidClient:
 				continue
 			}
@@ -70,20 +71,26 @@ func credentials(h Hub) []http.Credential {
 let limit = 30s
 let timedOut = "timed out after 30 seconds"
 
-func fetchOnce(r http.URLRequest) Option[http.Response] needs http.Network {
+// fetched is one GET's end: the response, or a transport failure.
+type fetched = answered{Response http.Response} | unanswered{}
+
+// ran is one command's end: its result, or a program that did not start.
+type ran = ended{Result exec.Result} | unstarted{}
+
+func fetchOnce(r http.URLRequest) fetched needs http.Network {
 	let response = http.Fetch(r) catch {
 	case _:
-		return None
+		return unanswered
 	}
-	Some[http.Response]{Value: response}
+	answered{Response: response}
 }
 
-func runOnce(c exec.Command) Option[exec.Result] needs exec.Runner {
+func runOnce(c exec.Command) ran needs exec.Runner {
 	let result = exec.Runner.Run(c) catch {
 	case exec.NotFound, exec.Denied, exec.Failed:
-		return None
+		return unstarted
 	}
-	Some[exec.Result]{Value: result}
+	ended{Result: result}
 }
 
 // Get is one GET of url (as the reference names it) with the 2xx filter.
@@ -101,12 +108,12 @@ func Get(h Hub, url string, accept Option[string], label string, withToken bool)
 		return skills.FetchFailed(label, timedOut)
 	}
 	match response {
-	case None:
+	case unanswered:
 		// Declared difference: one text for every transport failure.
 		skills.FetchFailed(label, "HttpClientError: Transport error (GET "+url+")")
-	case Some[http.Response] as r:
-		if r.Value.Status < 200 || r.Value.Status > 299 { return skills.FetchFailed(label, "HttpClientError: StatusCode: non 2xx status code (\(r.Value.Status) GET "+url+")") }
-		r.Value.Body
+	case answered as r:
+		if r.Response.Status < 200 || r.Response.Status > 299 { return skills.FetchFailed(label, "HttpClientError: StatusCode: non 2xx status code (\(r.Response.Status) GET "+url+")") }
+		r.Response.Body
 	}
 }
 
@@ -126,16 +133,16 @@ func Gh(args []string) string fails skills.Failed needs exec.Runner | Scheduler 
 		return skills.FetchFailed(label, timedOut)
 	}
 	match result {
-	case None:
+	case unstarted:
 		// Declared difference: a gh that passed --version but then cannot
 		// start is named without the platform's text.
 		skills.FetchFailed(label, "gh could not be started")
-	case Some[exec.Result] as r:
-		if r.Value.Status != 0 {
-			let err = skills.Trim(r.Value.Stderr)
-			return skills.FetchFailed(label, if err == "" { "gh exited with code \(r.Value.Status)" } else { err })
+	case ended as r:
+		if r.Result.Status != 0 {
+			let err = skills.Trim(r.Result.Stderr)
+			return skills.FetchFailed(label, if err == "" { "gh exited with code \(r.Result.Status)" } else { err })
 		}
-		r.Value.Stdout
+		r.Result.Stdout
 	}
 }
 
@@ -145,10 +152,10 @@ func ghAvailable() bool needs exec.Runner | Scheduler {
 		return false
 	}
 	match version {
-	case None:
+	case unstarted:
 		return false
-	case Some[exec.Result] as r:
-		if r.Value.Status != 0 { return false }
+	case ended as r:
+		if r.Result.Status != 0 { return false }
 	}
 	let _ = Gh([]string{"auth", "status"}) catch {
 	case skills.Failed:

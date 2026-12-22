@@ -225,7 +225,7 @@ func optionalText(v json.Value, key string) Option[string] fails Invalid {
 func num(v json.Value, key string) float64 fails Invalid {
 	match try need(v, key) {
 	case json.Num as n:
-		let f = ParseFloatText(json.Wire(n))
+		let f = ParseFloatText(n.Wire())
 		if !Finite(f) { return Invalid{Why: "expected a finite number at " + key} }
 		f
 	case _:

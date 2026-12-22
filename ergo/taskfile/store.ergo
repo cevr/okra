@@ -6,7 +6,7 @@ import strings
 // Store keeps each task as <id>.json in the tasks folder, as the
 // reference's StoreService does. Failures carry the reference's codes and
 // its platform text ("NotFound: FileSystem.readFile (<path>)").
-type Store { files fs.Files, writes fs.Writes, dir string }
+type Store { files fs.Files, writes fs.Writes, dir string } implements schedule.Tasks
 
 func New(files fs.Files, writes fs.Writes, dir string) Store { Store{files: files, writes: writes, dir: dir} }
 

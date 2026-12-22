@@ -2,7 +2,7 @@ import filepath
 import fs
 import okraport/keys
 
-type Home { files fs.Files, writes fs.Writes, home Option[string] }
+type Home { files fs.Files, writes fs.Writes, home Option[string] } implements keys.Store
 func New(files fs.Files, writes fs.Writes, home Option[string]) Home { Home{files: files, writes: writes, home: home} }
 func path(h Home) string fails keys.StoreFailed {
 	match h.home {
