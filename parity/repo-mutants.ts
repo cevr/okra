@@ -38,9 +38,9 @@ const mutants = [
   },
   {
     name: "prune-window-ignored",
-    file: "cli/repo.ergo",
-    from: "let autoPruneDays = 30",
-    to: "let autoPruneDays = 3000",
+    file: "repo/cache.ergo",
+    from: "let UnusedDays = 30",
+    to: "let UnusedDays = 3000",
     seam: "auto-prune",
   },
   {
@@ -73,9 +73,9 @@ const mutants = [
   },
   {
     name: "pinned-fetch-updates",
-    file: "cli/repo.ergo",
-    from: '\t\t\tif spec.Version == None {\n\t\t\t\tio.Stderr.Eprintln("Updating "',
-    to: '\t\t\tif spec.Version == None || true {\n\t\t\t\tio.Stderr.Eprintln("Updating "',
+    file: "repo/cache.ergo",
+    from: "let came = if s.Version == None {",
+    to: "let came = if s.Version == None || true {",
     seam: "github-pinned",
   },
   {
@@ -84,6 +84,48 @@ const mutants = [
     from: 'out = out + if c < 32 { "\\\\u"',
     to: 'out = out + if c < 0 { "\\\\u"',
     law: "cachefile",
+  },
+  {
+    name: "fetched-path-not-indexed",
+    file: "repo/cache.ergo",
+    from: "LastAccessedAt: stamp, SizeBytes: size, Path: path}",
+    to: 'LastAccessedAt: stamp, SizeBytes: size, Path: path + "/"}',
+    law: "memory",
+  },
+  {
+    name: "removed-stays-indexed",
+    file: "repo/cache.ergo",
+    from: "\t\tforget(s, e.Path)\n\t\tRemoved{",
+    to: "\t\tCheckouts.Drop(e.Path)\n\t\tRemoved{",
+    law: "memory",
+  },
+  {
+    name: "dry-run-removes",
+    file: "repo/cache.ergo",
+    from: "if !how.DryRun && len(entries) > 0 {",
+    to: "if len(entries) > 0 {",
+    law: "memory",
+  },
+  {
+    name: "total-size-of-every-registry",
+    file: "repo/cache.ergo",
+    from: "TotalSize: total(sorted)}",
+    to: "TotalSize: total(Catalog.Load().Entries)}",
+    law: "memory",
+  },
+  {
+    name: "download-not-told",
+    file: "repo/cache.ergo",
+    from: "\tProgress.Tell(Fetching{Spec: s})\n",
+    to: "",
+    law: "memory",
+  },
+  {
+    name: "tools-not-served",
+    file: "cli/tools.ergo",
+    from: "Tools: repomcp.Tools()}",
+    to: "Tools: []mcp.Tool{}}",
+    law: "cli",
   },
 ];
 // Every selected mutant runs; a surviving, unbuildable or uneditable mutant

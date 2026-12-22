@@ -1,0 +1,7 @@
+import okraport/repo
+import okraport/repo/repoapi
+
+// The laws of repo.Repos run over memory, never against an owner's cache:
+// at the provider itself, and through the generated client of it.
+let overMemory = context { repo.Repos: NewRepos(repo.Silent) }
+let overClient = context { repo.Repos: repoapi.NewClient(NewRepos(repo.Silent)) }

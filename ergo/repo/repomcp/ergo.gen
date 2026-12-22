@@ -1,0 +1,5 @@
+kind mcp
+generator ergo gen mcp
+subject okraport/repo.Repos
+contract sha256:b8ae640d94fd31725fbc148444879c870b3a81089b9f98cdab5f596e6439750d
+digest sha256:36cf4a8097b61999b439ec4e941c8571b06c32cef60f7fdb4dc77caaf32cffdc

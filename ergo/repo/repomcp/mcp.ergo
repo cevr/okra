@@ -1,0 +1,280 @@
+import api
+import json
+import mcp
+import rpc
+import scope
+import okraport/repo
+import okraport/repo/repoapi
+
+// Request is one call of repo.Repos: the hub's Request.
+type Request = repoapi.Request
+
+func textOf(v json.Value) string { json.Encode(json.Codec[json.Value]{MaxBytes: 0, MaxDepth: 0}, v) }
+
+// Names are the tools' names, one per operation of repo.Repos, in its order.
+let Names = []string{"fetch", "list", "remove", "clean", "path"}
+
+// Description is what the tool name does: its operation's doc comment,
+// or its signature (the hub's Doc).
+func Description(name string) string {
+	match name {
+	case "fetch":
+		repoapi.Doc(repoapi.FetchOp)
+	case "list":
+		repoapi.Doc(repoapi.ListOp)
+	case "remove":
+		repoapi.Doc(repoapi.RemoveOp)
+	case "clean":
+		repoapi.Doc(repoapi.CleanOp)
+	case "path":
+		repoapi.Doc(repoapi.PathOp)
+	case _:
+		""
+	}
+}
+
+// Input is the JSON schema of the tool name's arguments (the hub's
+// Schema; an object schema with no properties for a name that is no
+// tool's).
+func Input(name string) json.Value {
+	match name {
+	case "fetch":
+		repoapi.Schema(repoapi.FetchOp)
+	case "list":
+		mcp.OptionalSchema(repoapi.Schema(repoapi.ListOp), []string{"registry"})
+	case "remove":
+		repoapi.Schema(repoapi.RemoveOp)
+	case "clean":
+		mcp.OptionalSchema(repoapi.Schema(repoapi.CleanOp), []string{"days", "maxSize"})
+	case "path":
+		repoapi.Schema(repoapi.PathOp)
+	case _:
+		json.Literal("{\"type\":\"object\",\"properties\":{}}")
+	}
+}
+
+// Call is the Request that a call of the tool name with arguments asks
+// for: arguments that are not the tool's fail ToolError, a name that is
+// no tool's UnknownTool.
+func Call(name string, arguments json.Value) Request fails mcp.ToolError | mcp.UnknownTool {
+	let text = match name {
+	case "fetch":
+		rpc.Tagged("FetchRequest", textOf(arguments))
+	case "list":
+		rpc.Tagged("ListRequest", "{\"how\":"+textOf(mcp.TagOptions(arguments, []string{"registry"}))+"}")
+	case "remove":
+		rpc.Tagged("RemoveRequest", textOf(arguments))
+	case "clean":
+		rpc.Tagged("CleanRequest", "{\"how\":"+textOf(mcp.TagOptions(arguments, []string{"days", "maxSize"}))+"}")
+	case "path":
+		rpc.Tagged("PathRequest", textOf(arguments))
+	case _:
+		return mcp.UnknownTool{Name: name}
+	}
+	rpc.Decode[Request]("arguments of "+name, text) catch {
+	case rpc.Transport as e:
+		return mcp.ToolError{Message: e.Reason}
+	}
+}
+
+// Arguments is the tool and the arguments that ask for r: Call reads
+// them as r again.
+func Arguments(r Request) (string, json.Value) {
+	match r {
+	case repoapi.FetchRequest as x:
+		("fetch", json.Omit(json.Literal(rpc.Encode(x)), "_tag"))
+	case repoapi.ListRequest as x:
+		("list", mcp.UntagOptions(json.Omit(json.Literal(rpc.Encode(x.How)), "_tag"), []string{"registry"}))
+	case repoapi.RemoveRequest as x:
+		("remove", json.Omit(json.Literal(rpc.Encode(x)), "_tag"))
+	case repoapi.CleanRequest as x:
+		("clean", mcp.UntagOptions(json.Omit(json.Literal(rpc.Encode(x.How)), "_tag"), []string{"days", "maxSize"}))
+	case repoapi.PathRequest as x:
+		("path", json.Omit(json.Literal(rpc.Encode(x)), "_tag"))
+	}
+}
+
+// Show is the outcome o as a tool's answer: its value as JSON (null for
+// none), or its typed failure as a ToolError whose message is the
+// failure's tagged JSON.
+func Show(o repoapi.Outcome) json.Value fails mcp.ToolError {
+	match o {
+	case repoapi.Done as done:
+		match done.Reply {
+		case repoapi.FetchReply as reply:
+			json.Literal(rpc.Encode(reply.Value))
+		case repoapi.ListReply as reply:
+			json.Literal(rpc.Encode(reply.Value))
+		case repoapi.RemoveReply as reply:
+			json.Literal(rpc.Encode(reply.Value))
+		case repoapi.CleanReply as reply:
+			json.Literal(rpc.Encode(reply.Value))
+		case repoapi.PathReply as reply:
+			json.Literal(rpc.Encode(reply.Value))
+		}
+	case repoapi.Rejected as rejected:
+		match rejected.Failure {
+		case repoapi.FetchFailed as failure:
+			return mcp.ToolError{Message: rpc.Tagged("FetchFailed", rpc.Encode(failure.E))}
+		case repoapi.InvalidSpec as failure:
+			return mcp.ToolError{Message: rpc.Tagged("InvalidSpec", rpc.Encode(failure.E))}
+		case repoapi.NotCached as failure:
+			return mcp.ToolError{Message: rpc.Tagged("NotCached", rpc.Encode(failure.E))}
+		case repoapi.NothingAsked as failure:
+			return mcp.ToolError{Message: rpc.Tagged("NothingAsked", rpc.Encode(failure.E))}
+		case repoapi.BadSize as failure:
+			return mcp.ToolError{Message: rpc.Tagged("BadSize", rpc.Encode(failure.E))}
+		}
+	}
+}
+
+// Answer answers r through the hub's Call on the bound repo.Repos (Show).
+func Answer(r Request) json.Value fails mcp.ToolError needs repo.Repos {
+	try Show(repoapi.Call(r))
+}
+
+// ReadAnswer is the outcome of r that a tool's result says: its value's
+// JSON, or, when it is an error, an admitted failure's tagged JSON.
+// Invalid or missing replies fail Transport, outside the operation's own row.
+func ReadAnswer(r Request, result mcp.Called) repoapi.Outcome fails rpc.Transport {
+	if result.Content.Len() != 1 {
+		return rpc.Transport{Reason: "a tool answered \(result.Content.Len()) blocks, not one"}
+	}
+	let text = result.Content[0].Text
+	if !result.IsError {
+		match r {
+		case repoapi.FetchRequest:
+			let v = try rpc.Decode[repo.Fetched]("value", text)
+			repoapi.Done{Reply: repoapi.FetchReply{Value: v}}
+		case repoapi.ListRequest:
+			let v = try rpc.Decode[repo.Listed]("value", text)
+			repoapi.Done{Reply: repoapi.ListReply{Value: v}}
+		case repoapi.RemoveRequest:
+			let v = try rpc.Decode[repo.Removed]("value", text)
+			repoapi.Done{Reply: repoapi.RemoveReply{Value: v}}
+		case repoapi.CleanRequest:
+			let v = try rpc.Decode[repo.Cleaned]("value", text)
+			repoapi.Done{Reply: repoapi.CleanReply{Value: v}}
+		case repoapi.PathRequest:
+			let v = try rpc.Decode[string]("value", text)
+			repoapi.Done{Reply: repoapi.PathReply{Value: v}}
+		}
+	} else {
+		match r {
+		case repoapi.FetchRequest:
+			match rpc.TagOf(text) {
+			case "FetchFailed":
+				let e = try rpc.Decode[repo.FetchFailed]("failure", text)
+				repoapi.Rejected{Failure: repoapi.FetchFailed{E: e}}
+			case "InvalidSpec":
+				let e = try rpc.Decode[repo.InvalidSpec]("failure", text)
+				repoapi.Rejected{Failure: repoapi.InvalidSpec{E: e}}
+			case _:
+				return rpc.Transport{Reason: "the tool fetch answered an undeclared failure: " + text}
+			}
+		case repoapi.ListRequest:
+			return rpc.Transport{Reason: "the tool list answered an undeclared failure: " + text}
+		case repoapi.RemoveRequest:
+			match rpc.TagOf(text) {
+			case "InvalidSpec":
+				let e = try rpc.Decode[repo.InvalidSpec]("failure", text)
+				repoapi.Rejected{Failure: repoapi.InvalidSpec{E: e}}
+			case "NotCached":
+				let e = try rpc.Decode[repo.NotCached]("failure", text)
+				repoapi.Rejected{Failure: repoapi.NotCached{E: e}}
+			case _:
+				return rpc.Transport{Reason: "the tool remove answered an undeclared failure: " + text}
+			}
+		case repoapi.CleanRequest:
+			match rpc.TagOf(text) {
+			case "NothingAsked":
+				let e = try rpc.Decode[repo.NothingAsked]("failure", text)
+				repoapi.Rejected{Failure: repoapi.NothingAsked{E: e}}
+			case "BadSize":
+				let e = try rpc.Decode[repo.BadSize]("failure", text)
+				repoapi.Rejected{Failure: repoapi.BadSize{E: e}}
+			case _:
+				return rpc.Transport{Reason: "the tool clean answered an undeclared failure: " + text}
+			}
+		case repoapi.PathRequest:
+			match rpc.TagOf(text) {
+			case "InvalidSpec":
+				let e = try rpc.Decode[repo.InvalidSpec]("failure", text)
+				repoapi.Rejected{Failure: repoapi.InvalidSpec{E: e}}
+			case "NotCached":
+				let e = try rpc.Decode[repo.NotCached]("failure", text)
+				repoapi.Rejected{Failure: repoapi.NotCached{E: e}}
+			case _:
+				return rpc.Transport{Reason: "the tool path answered an undeclared failure: " + text}
+			}
+		}
+	}
+}
+
+func toolOver(name string, answer own func(r Request) repoapi.Outcome) mcp.Tool {
+	mcp.Tool{Name: name, Description: Description(name), Input: Input(name), Call: func(arguments json.Value) json.Value fails mcp.ToolError {
+		let r = Call(name, arguments) catch {
+		case mcp.ToolError as e:
+			return e
+		case mcp.UnknownTool as e:
+			return mcp.ToolError{Message: "no tool is named " + e.Name}
+		}
+		try Show(answer(r))
+	}}
+}
+
+func toolsOver(answer own func(r Request) repoapi.Outcome) []mcp.Tool {
+	let mut out = []mcp.Tool{}
+	for name in Names {
+		out = out.Append(toolOver(name, answer))
+	}
+	out
+}
+
+// Tools are the tools of the repo.Repos in force, one per operation, in its order.
+func Tools() []mcp.Tool needs repo.Repos {
+	let held = scope.InForce[repo.Repos]()
+	toolsOver(func(r Request) repoapi.Outcome {
+		with held { repoapi.Call(r) }
+	})
+}
+
+func carry(c Request, answer own func(c Request) repoapi.Outcome) repoapi.Outcome fails rpc.Transport {
+	let (name, arguments) = Arguments(c)
+	let result = try mcp.CallThrough(mcp.Server{Name: "carry", Version: "1", Tools: toolsOver(answer)}, name, arguments)
+	try ReadAnswer(c, result)
+}
+
+// Wire is the protocol as a transport of the hub's calls.
+type Wire {} implements api.Transport[Request, repoapi.Outcome, rpc.Transport]
+
+// Carry is carry.
+func Carry(w Wire, c Request, answer own func(c Request) repoapi.Outcome) repoapi.Outcome fails rpc.Transport { try carry(c, answer) }
+
+// Agrees: the protocol carries every call and every outcome the call
+// can have unchanged.
+law Agrees(r Request, g repoapi.Given) { api.Agrees[Request, repoapi.Outcome, rpc.Transport](Wire, r, repoapi.OutcomeOf(r, g)) }
+
+// RoundTrips reports whether Call reads what Arguments writes of r as r.
+func RoundTrips(r Request) bool {
+	let (name, arguments) = Arguments(r)
+	let back = Call(name, arguments) catch {
+	case mcp.ToolError, mcp.UnknownTool:
+		return false
+	}
+	back == r
+}
+
+// FitsSchema reports whether the arguments that ask for r fit the
+// schema their tool lists.
+func FitsSchema(r Request) bool {
+	let (name, arguments) = Arguments(r)
+	mcp.Conforms(Input(name), arguments)
+}
+
+// ArgumentsRoundTrip: Call reads what Arguments writes as the same Request.
+law ArgumentsRoundTrip(r Request) { RoundTrips(r) }
+
+// ArgumentsFitTheSchema: the arguments of every Request fit the schema
+// of their tool.
+law ArgumentsFitTheSchema(r Request) { FitsSchema(r) }

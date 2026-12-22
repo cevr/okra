@@ -1,0 +1,59 @@
+import exec
+import filepath
+import fs
+import http
+import okraport/cachefile
+import okraport/gitexec
+import okraport/registryhttp
+import okraport/repo
+import scope
+
+// Folder is the cache folder: git clones and unpacked registry tarballs,
+// reached through the host where New ran.
+type Folder { dir string, transport registryhttp.Transport, host Context[fs.Files | fs.Writes | exec.Runner | http.Network] } implements repo.Checkouts
+
+func New(dir string, transport registryhttp.Transport) Folder needs fs.Files | fs.Writes | exec.Runner | http.Network {
+	Folder{dir: dir, transport: transport, host: scope.InForce[fs.Files | fs.Writes | exec.Runner | http.Network]()}
+}
+
+func Open(f Folder)                         { with f.host { cachefile.Ensure(f.dir) } }
+func Place(f Folder, spec repo.Spec) string { with f.host { cachefile.Locate(f.dir, spec) } }
+func IsClone(f Folder, path string) bool    { with f.host { gitexec.IsRepo(path) } }
+func Describe(f Folder, path string) string { with f.host { gitexec.Describe(path) } }
+func Measure(f Folder, path string) int     { with f.host { cachefile.Size(path) } }
+
+func Download(f Folder, spec repo.Spec, path string) fails repo.FetchFailed needs go.Foreign | Ambient {
+	with f.host {
+		cachefile.Ensure(filepath.Dir(path))
+		registryhttp.Fetch(f.transport, spec, path) catch {
+		case registryhttp.Failed as e:
+			return repo.FetchFailed{Code: e.Code, Message: e.Message}
+		}
+	}
+}
+
+func Refresh(f Folder, path string) fails repo.RefreshRefused {
+	with f.host {
+		gitexec.Update(path) catch {
+		case gitexec.Failed:
+			return repo.RefreshRefused
+		}
+	}
+}
+
+// Drop leaves a tree the host will not remove, as the reference does.
+func Drop(f Folder, path string) needs go.Foreign | Ambient {
+	with f.host {
+		cachefile.Remove(path) catch {
+		case cachefile.RemoveFailed:
+		}
+	}
+}
+
+func Clear(f Folder) needs go.Foreign | Ambient {
+	with f.host {
+		cachefile.Clear(f.dir) catch {
+		case cachefile.RemoveFailed:
+		}
+	}
+}
