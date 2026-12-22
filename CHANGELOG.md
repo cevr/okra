@@ -1,5 +1,17 @@
 # @cvr/okra
 
+## 0.16.0
+
+### Minor Changes
+
+- [#35](https://github.com/cevr/okra/pull/35) [`b4efe86`](https://github.com/cevr/okra/commit/b4efe862141ff78ad88045fa1d012019ada1258d) Thanks [@cevr](https://github.com/cevr)! - `okra mcp` offers the repo cache to an agent as Model Context Protocol tools on standard input and output: `fetch`, `list`, `remove`, `clean` and `path`. `okra repo` is unchanged.
+
+- [`6a2905b`](https://github.com/cevr/okra/commit/6a2905b271d27555216e368cbba880973a8ffb65) Thanks [@cevr](https://github.com/cevr)! - `okra skills add <url>` installs a skill published as one Markdown file on a website (any http(s) URL not on github.com, such as `https://anoma.ly/hex/skill.md`): the file's front matter names the skill, it installs as `<name>/SKILL.md`, and its lock entry records the URL, so `update`, `list` and `remove` handle it as any other skill. A response that is not a skill file (HTML, no front matter, over 1 MiB, a non-2xx status) fails with one line and writes nothing.
+
+### Patch Changes
+
+- [#34](https://github.com/cevr/okra/pull/34) [`741f896`](https://github.com/cevr/okra/commit/741f8968eace0a37615004d142137bba9627bc25) Thanks [@cevr](https://github.com/cevr)! - Build with a current Ergo compiler. No command changes.
+
 ## 0.15.0
 
 ### Minor Changes
