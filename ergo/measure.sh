@@ -50,6 +50,7 @@ once() {
     /usr/bin/time -l perl -MTime::HiRes=time -e '
       my $log = shift; my $start = time;
       my $pid = fork; if (!$pid) { exec @ARGV or die }
+      $SIG{ALRM} = sub { kill 9, $pid }; alarm 30;
       waitpid $pid, 0; my $status = $?;
       open my $f, ">", $log; printf $f "%.6f\n", time - $start; exit($status & 127 ? 1 : $status >> 8);
     ' "$work/seconds" "$@" > "$work/out" 2> "$work/err" ||
@@ -83,7 +84,7 @@ compare() {
   a="| \`$shown\`, wall time | \`okra $shown\`, timed by perl's Time::HiRes |"
   b="| \`$shown\`, peak memory (bytes) | \`/usr/bin/time -l okra $shown\` |"
   for side in "${sides[@]}"; do a+=" $(times "$work/$side") |"; b+=" $(peak "$work/$side") |"; done
-  if [ -n "$crashed" ]; then a+=" crashes |"; b+=" crashes |"; fi
+  if [ -n "$crashed" ]; then a+=" crashes or hangs |"; b+=" crashes or hangs |"; fi
   rows+="$a"$'\n'"$b"$'\n'
 }
 run_side() {
@@ -123,12 +124,12 @@ extra() { [ -z "$native" ] || printf ' %s |' "$1"; }
   echo
   echo "Medians of $runs runs after one that warms the caches, the programs taking turns."
   echo "\`repo list\` reads an index of 2,000 packages; \`skills add\` installs 50 local skills."
-  echo "Their output is compared too: each program printed the original's bytes."
+  echo "The output of those two is compared with the original's, byte for byte; \`--help\` is not, its layout differs."
   echo
   echo "Host: $(uname -sm), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores."
   echo "Load average (1, 5, 15 min) before $before, after $after."
   echo
-  echo "| Measure | Command | TypeScript on Bun | Ergo, Go route |$(extra "Ergo, native")"
+  echo "| Measure | Command | TypeScript on Bun | Ergo, Go route |$(extra "Ergo, native${NATIVE_FROM:+, $NATIVE_FROM}")"
   echo "| --- | --- | ---: | ---: |$(extra "---:")"
   echo "| Program to install (bytes) | \`stat -f %z FILE\`; for the original, the Bun binary and every file of src, node_modules and package.json | $((runtime + packages)) (Bun $runtime, the rest $packages) | $(bytes "$binary") |$(extra "$([ -z "$native" ] || bytes "$native")")"
   printf '%s' "$rows"

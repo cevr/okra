@@ -24,6 +24,7 @@ The original's unit tests were not carried over one by one; the cases above took
 
 ## The native image
 
-The compiler okra is pinned to refuses okra's native build (its line is GAPS.md 1), so the Go-route binary is what ships.
-The native column is an image from a compiler branch that has the fix. It passes the keys, how and help suites
-and crashes in the other six (GAPS.md 10), so read its size and its `--help` row as what is to come, not as a program to install.
+What ships is the Go-route binary. The native image now builds from the same compiler, but it is not usable yet:
+it passes the keys, how and help suites and fails the other six, by a segfault or a spin (repo, skills, image,
+counsel, schedule, until). The cause is known (GAPS.md 10). The native route also has no TLS yet (GAPS.md 11), which okra's downloads need.
+Read its size and its `--help` row as what is to come, not as a program to install.

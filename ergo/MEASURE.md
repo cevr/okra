@@ -3,28 +3,28 @@
 Written by `ergo/measure.sh`; do not edit. The original is okra's last TypeScript
 commit, c30423b, in a folder REF that `bun parity/reference.ts REF` makes, run as
 `bun REF/src/main.ts` on Bun 1.4.4. The Go-route binary is `bin/okra-ergo`
-from `bun run build` (`ergo build ergo/cmd/okra`), compiler 869bd8f46a.
-The native image is the same source by `ERGO_STD=<checkout>/std ergo-self build -o FILE ./cmd/okra`, compiler 698f2c4391.
+from `bun run build` (`ergo build ergo/cmd/okra`), compiler a866168bdf.
+The native image is the same source by `ERGO_STD=<checkout>/std ergo-self build -o FILE ./cmd/okra`, compiler main a866168bdf.
 `okra` in a command is the column's program.
 
 Medians of 20 runs after one that warms the caches, the programs taking turns.
 `repo list` reads an index of 2,000 packages; `skills add` installs 50 local skills.
-Their output is compared too: each program printed the original's bytes.
+The output of those two is compared with the original's, byte for byte; `--help` is not, its layout differs.
 
 Host: Darwin arm64, Apple M4 Pro, 12 cores.
-Load average (1, 5, 15 min) before 29.49 24.47 18.21, after 22.89 23.31 17.97.
+Load average (1, 5, 15 min) before 11.12 15.96 18.03, after 12.55 15.59 17.76.
 
-| Measure                                  | Command                                                                                                                                                                                               |                           TypeScript on Bun |       Ergo, Go route |     Ergo, native |
-| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------: | -------------------: | ---------------: |
-| Program to install (bytes)               | `stat -f %z FILE`; for the original, the Bun binary and every file of src, node_modules and package.json                                                                                              | 168264677 (Bun 88660864, the rest 79603813) |             10101794 |          8327282 |
-| `--help`, wall time                      | `okra --help`, timed by perl's Time::HiRes                                                                                                                                                            |                        194.8 ms (min 185.9) |     6.9 ms (min 6.2) | 3.3 ms (min 3.1) |
-| `--help`, peak memory (bytes)            | `/usr/bin/time -l okra --help`                                                                                                                                                                        |                                   125091840 |             12115968 |          5423104 |
-| `repo list --json`, wall time            | `okra repo list --json`, timed by perl's Time::HiRes                                                                                                                                                  |                        207.7 ms (min 200.1) |   39.7 ms (min 37.7) |          crashes |
-| `repo list --json`, peak memory (bytes)  | `/usr/bin/time -l okra repo list --json`                                                                                                                                                              |                                   131284992 |             64348160 |          crashes |
-| `skills add DIR...`, wall time           | `okra skills add DIR...`, timed by perl's Time::HiRes                                                                                                                                                 |                        235.6 ms (min 228.5) | 187.4 ms (min 167.2) |          crashes |
-| `skills add DIR...`, peak memory (bytes) | `/usr/bin/time -l okra skills add DIR...`                                                                                                                                                             |                                   138043392 |             15736832 |          crashes |
-| Source lines                             | `find REF/src -name '*.ts' -exec cat {} + \| wc -l`; `find ergo -name '*.ergo' ! -path '*/crash*' -exec cat {} + \| wc -l` (its tests and the parity entries are in it, the original's tests are not) |                                       10139 |                11746 |            11746 |
-| Packages it depends on                   | folders with a package.json directly in a node_modules of REF; `grep -c '^require' ergo/ergo.mod`                                                                                                     |                                           8 |                    0 |                0 |
+| Measure                                  | Command                                                                                                                                                                                               |                           TypeScript on Bun |       Ergo, Go route | Ergo, native, main a866168bdf |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------: | -------------------: | ----------------------------: |
+| Program to install (bytes)               | `stat -f %z FILE`; for the original, the Bun binary and every file of src, node_modules and package.json                                                                                              | 168264677 (Bun 88660864, the rest 79603813) |             10101794 |                       7426962 |
+| `--help`, wall time                      | `okra --help`, timed by perl's Time::HiRes                                                                                                                                                            |                        192.7 ms (min 175.6) |     6.8 ms (min 6.3) |              3.2 ms (min 2.7) |
+| `--help`, peak memory (bytes)            | `/usr/bin/time -l okra --help`                                                                                                                                                                        |                                   125468672 |             12124160 |                       5431296 |
+| `repo list --json`, wall time            | `okra repo list --json`, timed by perl's Time::HiRes                                                                                                                                                  |                        211.6 ms (min 198.3) |   40.6 ms (min 38.0) |              crashes or hangs |
+| `repo list --json`, peak memory (bytes)  | `/usr/bin/time -l okra repo list --json`                                                                                                                                                              |                                   130138112 |             64471040 |              crashes or hangs |
+| `skills add DIR...`, wall time           | `okra skills add DIR...`, timed by perl's Time::HiRes                                                                                                                                                 |                        224.2 ms (min 209.7) | 187.7 ms (min 177.7) |              crashes or hangs |
+| `skills add DIR...`, peak memory (bytes) | `/usr/bin/time -l okra skills add DIR...`                                                                                                                                                             |                                   138305536 |             15720448 |              crashes or hangs |
+| Source lines                             | `find REF/src -name '*.ts' -exec cat {} + \| wc -l`; `find ergo -name '*.ergo' ! -path '*/crash*' -exec cat {} + \| wc -l` (its tests and the parity entries are in it, the original's tests are not) |                                       10139 |                11746 |                         11746 |
+| Packages it depends on                   | folders with a package.json directly in a node_modules of REF; `grep -c '^require' ergo/ergo.mod`                                                                                                     |                                           8 |                    0 |                             0 |
 
 ## Agreement and checks
 
@@ -85,6 +85,7 @@ The original's unit tests were not carried over one by one; the cases above took
 
 ## The native image
 
-The compiler okra is pinned to refuses okra's native build (its line is GAPS.md 1), so the Go-route binary is what ships.
-The native column is an image from a compiler branch that has the fix. It passes the keys, how and help suites
-and crashes in the other six (GAPS.md 10), so read its size and its `--help` row as what is to come, not as a program to install.
+What ships is the Go-route binary. The native image now builds from the same compiler, but it is not usable yet:
+it passes the keys, how and help suites and fails the other six, by a segfault or a spin (repo, skills, image,
+counsel, schedule, until). The cause is known (GAPS.md 10). The native route also has no TLS yet (GAPS.md 11), which okra's downloads need.
+Read its size and its `--help` row as what is to come, not as a program to install.
