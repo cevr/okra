@@ -25,16 +25,17 @@ packed tarball and runs it.
 
 ## Limits
 
-- Help and usage-error layout use std flag; failures keep status 1. An argument
-  that starts with "-" is flag syntax in both, with each parser's own rules
-  (effect/cli reads `-é\tv2` as a `-v` cluster).
+- Help and usage-error layout use std flag; failures keep status 1. Which command
+  lines are accepted, and with what values, is effect/cli's own rule: the port
+  reads them with a copy of its parser (`ergo/argv`), and `parity/argv.ts`
+  compares the two on made-up lines.
 - Guides are generated from the registered current topics at build time, because
   the pinned compiler has no embed. The binary reads no guide folder at runtime.
   TS remains a build dependency until a later asset-embedding/compiler step.
 - A key file is 0600 from its creation, not chmodded after a write. New key
   directories are private (0700), rather than the original umask-based mode.
 - Filesystem failure reasons are native Go text; normal command/domain failures
-  are compared byte for byte. Permission-denied paths are not yet in the corpus.
+  are compared byte for byte. Permission-denied paths are in `parity/disk.ts`.
 - No image, counsel or other paid/credentialed service has been invoked. All
   parity runs get an isolated HOME and explicit synthetic environment only.
   Image parity (`parity/image.ts`) checks the port against the reference's
@@ -57,6 +58,13 @@ packed tarball and runs it.
   reproduced. A response over 512 MiB fails (the reference has no bound).
 - A refused metadata write, or a tree the host will not remove, is ignored
   silently; the reference logs an Effect warning line.
+- Where a folder in a cached tree may not be changed, the reference stops at it
+  and leaves whatever its walk had not reached; the port goes on and frees the
+  rest, since freeing space is what clean is for. `repo clean` first moves the
+  checkouts out of their places into a hidden `.clean-N` folder of the cache and
+  writes the index once, so what the host keeps is left there, where it does not
+  stop a new fetch. The next clean tries it again. Guard: `parity/disk.ts`.
+- A read-only index is replaced by both; the port keeps its mode.
 - `sizeBytes` that is not an integer, a lastAccessedAt that is not ISO text,
   npm versions or dist-tags named like Object.prototype members, and a NaN date
   in a list long enough for the engine to leave insertion sort are outside the
@@ -68,16 +76,24 @@ packed tarball and runs it.
 - Paths are the reference's: a spec name with ".." is joined as given. This is
   the reference's behaviour, kept for parity; see the follow-up in state.md.
 
+## Files okra keeps: declared differences
+
+- Keys, tasks, locks and settings are written to a temporary file that is then
+  renamed over the old one (std `fs.Writes`); the reference writes in place. So a
+  killed `keys set` never leaves half a keys file, which the reference can, but it
+  can leave the temporary file, mode 0600, in `~/.okra`. And a file that may be
+  written in a folder that may not is refused by the port only. A read-only file is
+  refused by both (`disk/writes.ergo`).
+
 ## Skills: declared differences
 
 - `skills add` with several candidates opens a multi-select (std prompt) on
   standard error. Installed skills show as `name (installed)` and are never
   installed; while one is not installed, an empty answer asks again. Escape,
-  Ctrl-C or Ctrl-D cancel: the reference ends as an interrupt (status 130);
-  the port fails with status 1 and `[CANCELLED] no skills chosen`, since
-  `os.Exit` codes stop at 125 (126 and up are the shell's). When standard input is not a
-  terminal, the reference draws its prompt on stdout and ends as an interrupt
-  (status 130); the port writes nothing and fails with status 1 and the line
+  Ctrl-C or Ctrl-D cancel: both end with status 130, the port with the line
+  `[CANCELLED] no skills chosen`. When standard input is not a terminal, the
+  reference draws its prompt on stdout and ends with 130; the port writes
+  nothing, ends with 130 too and prints the line
   `[NOT_INTERACTIVE] choosing skills needs a terminal on standard input; name
   one skill (owner/repo@skill)`. `parity/skills.ts` checks that shape on every
   case where the reference ends with 130. The prompt frames are std prompt's,
@@ -86,6 +102,18 @@ packed tarball and runs it.
   any transport failure. A GitHub response whose shape does not match prints
   `unexpected response shape` in place of Effect's schema text. A `gh` that
   answers `--version` but then cannot start is named without the platform text.
+- Where the host refuses a file or folder, both end with status 1. The
+  reference prints `Internal error: PlatformError: ...`, the port
+  `[DISK] PATH: reason`. The reference dies on the first refusal, before it
+  writes the lock file, so a skill it had installed beside the refused one is on
+  the disk and in no lock; the port finishes the others and notes them.
+- An install is written to a hidden folder (`.okra-N`) of the skills folder and
+  moved into place whole. Interrupted, the reference can leave a part of a skill,
+  the port only that hidden folder. An update moves the old skill into it first,
+  so a kill between the two renames leaves the old one there and none in its place.
+- A skill with a folder the host will not change is kept whole by `skills
+  remove` and `skills update`; the reference deletes the part of it that its walk
+  reaches first. Guard for these: `parity/disk.ts`.
 - Two concurrent installs of one skill name race in the reference; the corpus
   does not hold such a pair.
 

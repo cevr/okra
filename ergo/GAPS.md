@@ -1,6 +1,6 @@
 # Ergo gaps okra met
 
-Toolchain: origin/main a866168bdf (every entry checked on it unless it says otherwise; first met on 869bd8f46a), darwin/arm64, unless a line says otherwise. Route "Go" is `ergo build`; route
+Toolchain: origin/main a866168bdf (every entry checked on it unless it says otherwise; first met on 869bd8f46a; 7, 10, 12 and 13 checked on 5b4af7e2ab, the compiler okra is now pinned to), darwin/arm64, unless a line says otherwise. Route "Go" is `ergo build`; route
 "native" is `ERGO_STD=<checkout>/std ergo-self build -o OUT ./cmd/okra`, run in the module's folder.
 `import go` in okra's sources: none (nine lines were removed, see 6). `extern`: none.
 
@@ -38,14 +38,29 @@ Toolchain: origin/main a866168bdf (every entry checked on it unless it says othe
 6. **`import go` is refused by the native route, as documented (S109).** okra had nine lines: `os` for RemoveAll, Getwd and LookupEnv, `path/filepath` for Abs, `time` and `time/tzdata` for local zones. std now has a piece for each except this one:
    std `fs.Writes` has no recursive removal (only `fs.Root.RemoveAll`, inside an opened root). okra walks with Lstat in `tree/tree.ergo`.
 
-7. **`ergo help` names a command `bin/ergo` does not have.** It prints `ergo gen rpc|cli [--check] DIR.OPTYPE`; `ergo gen cli` exits 1 and answers `its command line is bin/ergo-self gen cli DIR.OPTYPE`.
+7. **`ergo help` names a command `bin/ergo` does not have.** It prints `ergo gen rpc|cli [--check] DIR.OPTYPE`; `ergo gen cli` exits 2 and answers `its command line is bin/ergo-self gen cli DIR.OPTYPE`.
 
 8. **A `with` block as a record field's value falls back to the text path.** `removed{saw: with context { … } { … }}` prints `1 function bodies fall back to the text path … onHost (tree/tree.ergo): trailing block`, and `ergo test` stops there. Workaround: a `let` first (`tree/tree.ergo`).
 
 9. **A test cannot declare a capability row.** `test T needs TestAmbient {` is `error S001: expected "{", found "needs"`, while the call inside says `S102: this call requires TestAmbient, which is not in the capability row of test T`: the advice names a thing with no syntax. Workaround: an operation type with one law on a context (`tree/tree.ergo`).
 
-10. **The native image builds, then crashes or spins on darwin/arm64. The cause is known.** `cmd/okra/main.ergo`. okra's image from a866168bdf passes the keys, how and help suites and fails the other six (repo, skills, image, counsel, schedule, until): SIGSEGV or a spin at full CPU. The Go route passes them all, and the two programs below pass on linux/amd64 (the Ergo team's run).
-    Smallest program: `cmd/crash-std/main.ergo` (89 lines, std only). It spins in 20 of 20 runs. `cmd/crash/main.ergo`, with okra's packages, is SIGSEGV (exit 139) in 20 of 20.
+10. **The native image builds, then crashes or spins on darwin/arm64. The cause is known.** `cmd/okra/main.ergo`. okra's image from a866168bdf passes the keys, how and help suites and fails the other six (repo, skills, image, counsel, schedule, until): SIGSEGV or a spin at full CPU. At 5b4af7e2ab, built from okra's newer source, fewer commands get through: `--help` ends well in 5 of 5 runs, but `image --help`, `repo list` and `skills add` spin and `repo clean` is SIGSEGV, so the help, skills and until suites, the three tried there, all fail. The Go route passes them all, and the two programs below pass on linux/amd64 (the Ergo team's run).
+    Smallest programs: `cmd/crash-std/main.ergo` (89 lines, std only) and `cmd/crash/main.ergo`, with okra's packages. How they fail depends on PATH, which they search: probably because its length moves the point where the step grant runs out (inferred).
+    Built with ergo-self 5b4af7e2ab on darwin/arm64, run with no arguments and only HOME and PATH set, stopped after 8 s (a "hang" is a spin at full CPU):
+
+    | PATH                                       | crash-std         | crash             |
+    | ------------------------------------------ | ----------------- | ----------------- |
+    | `/bin`                                     | hang, 20 of 20    | SIGSEGV, 20 of 20 |
+    | `/usr/bin:/bin`                            | hang, 20 of 20    | hang, 20 of 20    |
+    | 28 folders, 998 bytes, most of them absent | SIGSEGV, 20 of 20 | SIGSEGV, 20 of 20 |
+
+    So "20 of 20" holds for one PATH at a time, not for the program. Another setup, at a866168bdf, had `crash` end cleanly in 10 of 10 under `/usr/bin:/bin` and hang in 10 of 10 under `/bin`.
     Cause, found by the Ergo team and confirmed here in lldb: when a fiber's step grant runs out, a routine's prologue does `bl` to the steps trap before it has saved x30. It then saves the trap's return address as its own, and its `ret` goes back to its own prologue.
 
 11. **No TLS on the native route** (said by the Ergo team, not tried here). okra's repo, skills search, image and model lookups need HTTPS, so gap 10's fix alone does not make the native image shippable.
+
+12. **std flag accepts more than most command lines should, and a program cannot say otherwise.** `cli/run.ergo`. `flag.Int` reads with base 0, so `--days 0x10` is 16 and `--days 1_0` is 10, and `-days 30` and `-all` name the long flags. okra's original refuses all of them, and `repo clean` deletes by these values.
+    No option on a flag or a set turns either off, and a flag's own name, alias and kind are private, so a parser put in front of std's cannot ask for them. okra reads the name and the alias back from the text of `flag.Defaults` (`argv/argv.ergo`, `spellingOf`), then hands std flag only `--name=value`.
+    Smallest program: `flag.ParseCommand` with one `flag.Int("days", 0, "")`, given `-days 0x10`: it runs, with 16.
+
+13. **`fs.Writes.WriteFile` replaces a file its owner made read-only.** It writes a temporary file and renames it over the old one, which only the folder's mode can refuse; a write in place fails with EACCES. The doc comment does not say so. okra asks for the mode first (`disk/writes.ergo`), which leaves a moment between the question and the write.
