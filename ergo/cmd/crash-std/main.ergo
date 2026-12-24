@@ -1,0 +1,89 @@
+// cmd/crash cut down to std alone: a native image prints the first round and
+// then spins for good in the second. The Go route runs it. For the Ergo team.
+import fs
+import http
+import io
+import json
+import strings
+import os
+import time
+import timeout
+
+func main() needs Ambient {
+	let process = os.NewHost()
+	let disk = fs.NewHost()
+	let network = http.NewNet(http.AnyOrigin, http.Limits{MaxBodyBytes: 1048576, MaxHeaderBytes: 65536, IdleTimeout: 5s, ReadHeaderTimeout: 5s, ReadBodyTimeout: 5s}, http.Follow{MaxHops: 2}) catch {
+	case _:
+		return
+	}
+	with context { Scheduler: NewLiveScheduler(), os.Process: process, io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, http.Network: network, time.Clock: time.NewHost() } {
+		io.Stderr.Eprintln("models")
+		io.Stderr.Eprintln("\(len(models("/nonexistent")))")
+		invocations()
+		invocations()
+	}
+}
+
+func which(name string) Option[string] needs fs.Files | os.Process {
+	let path = match os.Process.Getenv("PATH") {
+	case None:
+		return None
+	case Some[string] as p:
+		p.Value
+	}
+	for dir in strings.Split(path, ":") {
+		let candidate = dir + "/" + name
+		let info = fs.Files.Stat(candidate) catch {
+		case _:
+			continue
+		}
+		if !info.Dir { return Some[string]{Value: candidate} }
+	}
+	None
+}
+
+func invocations() needs fs.Files | fs.Writes | os.Process | http.Network | time.Clock | Scheduler | io.Stderr {
+	io.Stderr.Eprintln("1")
+	let cmd = match which("sh") {
+	case None:
+		return
+	case Some[string] as p:
+		p.Value
+	}
+	io.Stderr.Eprintln("2 " + cmd)
+	let home = os.Process.Getenv("HOME")
+	let models = if home == None || home == (Some[string]{Value: ""}) { []string{"gpt-6-sol"} } else { models("/nonexistent") }
+	io.Stderr.Eprintln("3 \(len(models))")
+	let mut out = []InvocationPreview{}
+	for m in models { out = out.Append(made(cmd, m)) }
+	io.Stderr.Eprintln("4 \(len(out))")
+	let first = out[0]
+	io.Stderr.Eprintln(json.Encode(json.Codec[Preview]{MaxBytes: 0, MaxDepth: 0}, Preview{Source: "a", Target: "b", Profile: "c", PromptSource: "d", OutputBucket: "e", OutputDir: "f", PromptFilePath: "g", Invocation: InvocationPreview{Cmd: first.Cmd, Args: first.Args, Cwd: first.Cwd, Model: first.Model}}))
+}
+
+type InvocationPreview { Cmd string, Args []string, Cwd string, Model string }
+type Preview { Source string, Target string, Profile string, PromptSource string, OutputBucket string, OutputDir string, PromptFilePath string, Invocation InvocationPreview }
+
+func made(cmd string, model string) InvocationPreview {
+	InvocationPreview{Cmd: cmd, Args: []string{"exec", "-C", "/x", "--json", "--color", "never", "--sandbox", "read-only", "--model", model, "-c", "web_search=live", "-c", "model_reasoning_effort=medium", "--skip-git-repo-check", "Read the file at /x/prompt.md and follow the instructions within it."}, Cwd: "/x", Model: model}
+}
+
+func models(home string) []string needs fs.Files | http.Network | Scheduler {
+	let _ = fs.Files.ReadFile(home + "/.codex/models_cache.json") catch {
+	case _:
+		return []string{"gpt-6-sol"}
+	}
+	let got = timeout.After(5s) { fetched("http://127.0.0.1:1/") } catch {
+	case timeout.Expired:
+		""
+	}
+	[]string{got}
+}
+
+func fetched(url string) string needs http.Network {
+	let r = http.Fetch(http.URLRequest{URL: url, Method: "GET", Header: []http.Field{}, Credentials: []http.Credential{}, Body: ""}) catch {
+	case _:
+		return ""
+	}
+	r.Body
+}
