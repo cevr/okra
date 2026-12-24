@@ -3,7 +3,6 @@
 // SCHEDULE-MUTANTS.md. Mutant copies and binaries stay in this lane's
 // scratch, never the original source.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { run } from "./process";
@@ -256,8 +255,8 @@ const mutants: Mutant[] = [
       [
         "zone-any-host-file",
         "localzone/zone.ergo",
-        "\t\tcase None:\n\t\t\treturn None\n\t\tcase Some[int] as a:",
-        "\t\tcase None:\n\t\t\treturn Some[string]{Value: name}\n\t\tcase Some[int] as a:",
+        "\tlet name = match Carried(asked) {\n\tcase None:\n\t\treturn None\n",
+        '\tlet name = match Carried(asked) {\n\tcase None:\n\t\tlet data = fs.Files.ReadFile("/usr/share/zoneinfo/" + strings.TrimPrefix(asked, ":")) catch {\n\t\tcase _:\n\t\t\treturn None\n\t\t}\n\t\tlet held = tz.FromTZif(asked, data) catch {\n\t\tcase tz.BadData:\n\t\t\treturn None\n\t\t}\n\t\treturn Some[tz.Zone]{Value: held}\n',
       ],
       [
         "zone-colon-kept",
@@ -298,14 +297,14 @@ const mutants: Mutant[] = [
       [
         "zone-olson-check-dropped",
         "localzone/zone.ergo",
-        "if !set || !olsonShaped(tz) { return Host() }",
-        "if !set { return Host() }",
+        "\tif !olsonShaped(asked) { return Some[tz.Zone]{Value: Host()} }\n",
+        "",
       ],
       [
         "host-zone-read-as-utc",
         "localzone/zone.ergo",
-        "if !set || !olsonShaped(tz) { return Host() }",
-        'if !set { return Host() }\n\tif !olsonShaped(tz) { return time.FixedZone("UTC", 0) }',
+        "if !olsonShaped(asked) { return Some[tz.Zone]{Value: Host()} }",
+        "if !olsonShaped(asked) { return Some[tz.Zone]{Value: tz.UTC()} }",
       ],
       [
         "eq-leap-base-1960",
@@ -315,12 +314,12 @@ const mutants: Mutant[] = [
       ],
     ] as const
   ).map(([name, file, from, to]) => ({ name, file, from, to, guard: until })),
-  // The build without Go's tzdata: a zone the host lacks no longer loads.
+  // A program that carries no zone data: no named zone loads.
   {
     name: "zone-data-not-carried",
-    file: "cmd/okra-parity/main.ergo",
-    from: "import go time/tzdata\n",
-    to: "",
+    file: "localzone/zone.ergo",
+    from: "tz.Zones.Load(name)",
+    to: 'tz.Zones.Load("not carried/" + name)',
     guard: until,
   },
 ];
@@ -343,10 +342,6 @@ function hostZoneIsUtc() {
 let count = 0;
 const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7);
 for (const m of mutants.filter((x) => !only || x.name === only)) {
-  if (m.name === "zone-data-not-carried" && existsSync("/usr/share/zoneinfo/America/Godthab")) {
-    console.log(`not run ${m.name}: this host's zoneinfo has America/Godthab`);
-    continue;
-  }
   if (m.name === "host-zone-read-as-utc" && hostZoneIsUtc()) {
     console.log(`not run ${m.name}: this host's zone is UTC (run it where /etc/localtime is not)`);
     continue;

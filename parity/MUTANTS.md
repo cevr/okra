@@ -58,6 +58,18 @@ case cannot reach them, because a process case has no terminal.
 - `kebab-drops-capitals` (local; frontmatter-42 at seed 42 reads no name with a description, so it misses this): front matter names map to the reference's kebab case, lower-cased first.
 - `lock-drops-ref` (law LoadSeesSave on skillfile): a lock entry's ref survives a save and load.
 
+## Interrupted work (`bun parity/interrupted-mutants.ts`; every mutant runs, all failures are listed at the end)
+
+Each names the line of `parity/interrupted.ts` that must fail. No other suite stops okra part way or puts look-alike folders beside its own.
+
+- `clean-trusts-the-name`: clean removes every `.clean-*` and `.okra-*` folder, whoever made it.
+- `mark-text-not-checked`: any link beside a staging folder makes it okra's, whatever the link says.
+- `area-needs-no-mark`: a `.okra-staging` folder with no link beside it is taken for okra's.
+- `clean-skips-the-stale-sweep`: a clean no longer finishes what a killed clean left.
+- `list-skips-the-stale-sweep`: `okra skills` leaves what a killed add left.
+- `lock-not-reconciled-first`: a writing skills command starts on a lock that differs from the folder.
+- `ctrl-c-leaves-staging`: Ctrl-C ends a skills command without settling its work.
+
 ## SHIP: the package launcher (`bun parity/launcher.ts --mutants`; no earlier probe ran the package layout)
 
 - `arch-x64-as-arm64`, `arch-aarch64-unmapped`, `os-darwin-as-linux`: a supported `uname` pair runs another platform's binary.

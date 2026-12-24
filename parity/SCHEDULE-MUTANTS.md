@@ -74,10 +74,8 @@ the two local-time mutants.
 | zone-olson-check-dropped    | `:EST5EDT` is not EST5EDT: ICU's id check fails on the whole TZ       |
 | host-zone-read-as-utc       | a TZ that fails ICU's id check is the host's zone, not UTC            |
 | eq-leap-base-1960           | a leap year outside the range takes 2008's offset family, not 2012's  |
-| zone-data-not-carried       | main without `import go time/tzdata`, a zone the host lacks fails     |
+| zone-data-not-carried       | a program that carries no zone data reads no named zone               |
 
-`zone-data-not-carried` edits no source: it builds with `GOFLAGS=-p=1`. It
-dies only on a host whose zoneinfo lacks `America/Godthab` (this one).
 `host-zone-read-as-utc` dies only on a host whose own zone is not UTC (on
 a UTC host the two readings are the same instants), so the ledger runs it
 only there: on the owner's Mac, or on Linux in a private mount namespace
