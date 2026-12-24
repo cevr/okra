@@ -64,3 +64,12 @@ Toolchain: origin/main a866168bdf (every entry checked on it unless it says othe
     Smallest program: `flag.ParseCommand` with one `flag.Int("days", 0, "")`, given `-days 0x10`: it runs, with 16.
 
 13. **`fs.Writes.WriteFile` replaces a file its owner made read-only.** It writes a temporary file and renames it over the old one, which only the folder's mode can refuse; a write in place fails with EACCES. The doc comment does not say so. okra asks for the mode first (`disk/writes.ergo`), which leaves a moment between the question and the write.
+
+14. **`ergo-self test` does not get through okra's tests; `ergo test` does.** `ergo/localzone`. In `ergo/`, `ERGO_STD=<checkout>/std ergo-self test --fresh ./...` prints, on a866168bdf and on 5b4af7e2ab:
+
+    ```
+    package okraport/localzone
+    REFUSED EveryNamedZoneIsCarried: incomplete: step budget exceeded at native.ergo:43:2; the nb2 runner also refused: nb2 interp: step budget spent
+    ```
+
+    It was still in `okraport/keyfile` when stopped, after 14 to 15 minutes, on both. On 5b4af7e2ab, at a load of 20 to 65, `disk` (six laws of std's `fs.Writes`, 100 cases each) took 470 s and `localzone` 123 s. `ergo test` passes the same tests, in every package.
