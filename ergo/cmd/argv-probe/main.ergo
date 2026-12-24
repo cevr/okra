@@ -1,0 +1,18 @@
+// Reads command lines and runs none: the port's side of parity/argv.ts. Each
+// line of standard input is one command line, its words split by U+001F; the
+// answer is cli.Reading's, in the same form.
+import io
+import okraport/cli
+import strings
+
+func main() needs Ambient | Console {
+	let text = io.NewStdin().ReadAll() catch {
+	case _:
+		Unreachable("standard input is not readable")
+	}
+	let out = io.NewHost()
+	for line in strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		let args = if line == "" { []string{} } else { strings.Split(line, "\x1f") }
+		out.Println(strings.Join(cli.Reading(args), "\x1f"))
+	}
+}

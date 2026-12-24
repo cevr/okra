@@ -3,6 +3,7 @@ import flag
 import fs
 import http
 import io
+import okraport/argv
 import okraport/counsel
 import okraport/how
 import okraport/keys
@@ -56,8 +57,52 @@ func root() flag.Root[Request] {
 		counselCommand(),
 	}}
 }
-// parse reads args as the root does; `okra schedule` with no subcommand
-// is the schedule group's own create leaf.
+func levelOf(c flag.Command[Request]) argv.Level {
+	let mut below = []argv.Level{}
+	for x in c.Commands { below = below.Append(levelOf(x)) }
+	// `okra schedule` is a group and, with its own flags, a command.
+	argv.Level{Name: c.Name, Flags: if c.Name == "schedule" { scheduleCreate().Set.Flags } else { c.Set.Flags }, Commands: below}
+}
+
+// asked reads args as the reference's parser does (package argv).
+func asked(r flag.Root[Request], args []string) argv.Line fails argv.Refused {
+	let mut below = []argv.Level{}
+	for c in r.Commands { below = below.Append(levelOf(c)) }
+	try argv.Read(argv.Level{Name: r.Name, Flags: []flag.Flag{}, Commands: below}, args)
+}
+
+// Reading is what args ask for, in words, and runs nothing: "refused",
+// "help", "version", or "run" and the one spelling of the command.
+func Reading(args []string) []string {
+	let r = root()
+	let line = asked(r, args) catch {
+	case argv.Refused:
+		return []string{"refused"}
+	}
+	match line {
+	case argv.Help:
+		[]string{"help"}
+	case argv.Version:
+		[]string{"version"}
+	case argv.Run as todo:
+		if len(todo.Words) > 0 && !isBare(todo.Words) {
+			let _ = parse(r, todo.Words) catch {
+			case _:
+				return []string{"refused"}
+			}
+		}
+		let mut out = []string{"run"}
+		for w in todo.Words { out = out.Append(w) }
+		out
+	}
+}
+
+// isBare is a group named alone, which the reference runs: skills lists,
+// repo shows its help and keys prints nothing.
+func isBare(words []string) bool { len(words) == 1 && (words[0] == "skills" || words[0] == "repo" || words[0] == "keys") }
+
+// parse reads args, in the form package argv writes, as the root does; `okra
+// schedule` with no subcommand is the schedule group's own create leaf.
 func parse(r flag.Root[Request], args []string) Request fails flag.Version | flag.Help | flag.Unknown | flag.NeedsValue | flag.Invalid | flag.Missing | flag.Extra | flag.UnknownCommand {
 	if isScheduleCreate(args) { return try flag.ParseCommand("okra", r.Usage, []flag.Command[Request]{scheduleCreate()}, args) }
 	try flag.ParseRoot(r, args)
@@ -105,28 +150,35 @@ func Run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Se
 	}
 }
 func run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit | keys.InvalidInput | keys.NotFound | keys.StoreFailed | keys.InvalidEnvProvider | how.NotFound | RepoError | skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | image.Failed | counsel.Failed | schedule.Failed | BadFileFlag needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
-	// The reference's root does nothing with no arguments, and prints the
-	// version for --version or -v anywhere before "--".
-	if len(args) == 0 { return }
-	for a in args {
-		if a == "--" { break }
-		if a == "--version" || a == "-v" {
-			io.Stdout.Println(versionLine)
-			return
-		}
-	}
-	if len(args) == 1 && args[0] == "keys" { return }
-	if len(args) == 1 && args[0] == "skills" {
-		try RunSkills(ListSkills, kit)
-		return
-	}
 	let r = root()
-	if len(args) == 1 && args[0] == "repo" {
-		// The reference prints the group's help for a bare group.
+	let line = asked(r, args) catch {
+	case argv.Refused as e:
 		io.Stdout.Print(flag.RootUsage(r))
+		return os.Exit{Code: 1, Message: "ERROR\n  " + e.Reason}
+	}
+	let words = match line {
+	case argv.Version:
+		io.Stdout.Println(versionLine)
+		return
+	case argv.Help as h:
+		h.Path.Append("--help")
+	case argv.Run as todo:
+		todo.Words
+	}
+	// The reference's root does nothing with no arguments.
+	if len(words) == 0 { return }
+	if isBare(words) {
+		match words[0] {
+		case "skills":
+			try RunSkills(ListSkills, kit)
+		case "repo":
+			// The reference prints the group's help for a bare group.
+			io.Stdout.Print(flag.RootUsage(r))
+		case _:
+		}
 		return
 	}
-	let request = parse(r, args) catch {
+	let request = parse(r, words) catch {
 	case flag.Help as h:
 		io.Stdout.Print(h.Text)
 		return

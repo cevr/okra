@@ -1,0 +1,366 @@
+import flag
+import math
+import strconv
+import strings
+import utf8
+
+// Package argv reads a command line as the reference's parser does (Effect's
+// cli: internal/lexer.ts, internal/parser.ts and Primitive.ts) and writes it
+// out again in the one form std flag reads the same way: the command's words,
+// each flag as --name=value, then "--" and the positional arguments.
+//
+// std flag alone accepts what the reference refuses: -all for --all, 0x10 and
+// 1_0 for a number. So no command line reaches it as the user typed it.
+
+// Level is one command: its flags and the commands below it.
+type Level { Name string, Flags []flag.Flag, Commands []Level }
+
+// Line is what a command line asks for: a command's help, the version, or a
+// run of the command that Words spells.
+type Line = Help{Path []string} | Version{} | Run{Words []string}
+
+// Refused is a command line the reference does not accept.
+type Refused { Reason string }
+
+// Largest is JavaScript's Number.MAX_SAFE_INTEGER, the largest whole number a
+// flag takes.
+let Largest = 9007199254740991.0
+
+type kind = switchKind{} | wholeKind{} | textKind{}
+
+type spelling { name string, alias string, kind kind }
+
+// spellingOf reads a flag's names from its help, "  -name, -alias type", as
+// std flag shows them in no other way (GAPS.md).
+func spellingOf(f flag.Flag) spelling {
+	let mut line = flag.Defaults([]flag.Flag{f})
+	for end in []string{"\n", "\t"} {
+		let at = strings.Index(line, end)
+		if at >= 0 { line = line[:at] }
+	}
+	let words = strings.Fields(line)
+	let name = strings.TrimSuffix(strings.TrimPrefix(words[0], "-"), ",")
+	let alias = if strings.HasSuffix(words[0], ",") { strings.TrimPrefix(words[1], "-") } else { "" }
+	let kind = match f {
+	case flag.BoolFlag, flag.RepeatedBoolFlag:
+		switchKind
+	case flag.IntFlag, flag.OptionalIntFlag, flag.RepeatedIntFlag:
+		wholeKind
+	case _:
+		textKind
+	}
+	spelling{name: name, alias: alias, kind: kind}
+}
+
+// ---- words of the command line
+
+type token = option{Name string, Long bool, Given Option[string]} | word{Text string}
+
+func digits(s string, from int) int {
+	let mut i = from
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' { i = i + 1 }
+	i
+}
+
+// exponentEnd is the end of an exponent at from, or from when there is none.
+func exponentEnd(s string, from int) int {
+	if from >= len(s) || (s[from] != 'e' && s[from] != 'E') { return from }
+	let start = if from+1 < len(s) && (s[from+1] == '+' || s[from+1] == '-') { from + 2 } else { from + 1 }
+	let end = digits(s, start)
+	if end == start { from } else { end }
+}
+
+// decimal is whether s from from is digits with a fraction and an exponent,
+// both optional; open lets a point end the digits ("3.").
+func decimal(s string, from int, open bool) bool {
+	let whole = digits(s, from)
+	let mut end = whole
+	if whole < len(s) && s[whole] == '.' {
+		let fraction = digits(s, whole+1)
+		if fraction == whole+1 && (!open || whole == from) { return false }
+		end = fraction
+	} else if whole == from {
+		return false
+	}
+	exponentEnd(s, end) == len(s)
+}
+
+// negative is a word that looks like a flag and is a number: -3, -3.70, -.5.
+func negative(s string) bool { strings.HasPrefix(s, "-") && decimal(s, 1, true) }
+
+func lex(args []string) []token {
+	let mut out = []token{}
+	for arg in args {
+		if !strings.HasPrefix(arg, "-") || arg == "-" || negative(arg) {
+			out = out.Append(word{Text: arg})
+			continue
+		}
+		let long = strings.HasPrefix(arg, "--")
+		let body = if long { arg[2:] } else { arg[1:] }
+		let eq = strings.Index(body, "=")
+		let given Option[string] = if eq < 0 { None } else { Some[string]{Value: body[eq+1:]} }
+		let names = if eq < 0 { body } else { body[:eq] }
+		if long {
+			out = out.Append(if eq == 0 { word{Text: arg} } else { option{Name: names, Long: true, Given: given} })
+			continue
+		}
+		// -abc is -a -b -c, and in -abc=x the value goes to c.
+		let mut letters = []string{}
+		for c in names { letters = letters.Append(utf8.RuneText(c)) }
+		if len(letters) == 0 { letters = []string{""} }
+		for i, letter in letters { out = out.Append(option{Name: letter, Long: false, Given: if i == len(letters)-1 { given } else { None }}) }
+	}
+	out
+}
+
+// ---- values
+
+// truth reads a switch's value; None is no such word.
+func truth(s string) Option[bool] {
+	match s {
+	case "true", "yes", "on", "1", "y":
+		Some[bool]{Value: true}
+	case "false", "no", "off", "0", "n":
+		Some[bool]{Value: false}
+	case _:
+		None
+	}
+}
+
+// whole reads a number flag: decimal digits, a fraction and an exponent, when
+// they make a whole number JavaScript holds exactly. 1e1 is 10; 0x10, 1_0 and
+// 1.5 are refused.
+func whole(s string) Option[int] {
+	let from = if strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") { 1 } else { 0 }
+	if !decimal(s, from, false) { return None }
+	let n = strconv.ParseFloat(s) catch {
+	case _:
+		return None
+	}
+	if n != math.Trunc(n) || n > Largest || n < -Largest { return None }
+	Some[int]{Value: int(n)}
+}
+
+func written(s spelling, value string) string fails Refused {
+	let text = match s.kind {
+	case switchKind:
+		match truth(value) {
+		case None:
+			return Refused{Reason: "--" + s.name + ": " + value + " is not true or false"}
+		case Some[bool] as b:
+			if b.Value { "true" } else { "false" }
+		}
+	case wholeKind:
+		match whole(value) {
+		case None:
+			return Refused{Reason: "--" + s.name + ": " + value + " is not a whole number"}
+		case Some[int] as n:
+			"\(n.Value)"
+		}
+	case textKind:
+		value
+	}
+	"--" + s.name + "=" + text
+}
+
+// ---- the walk
+
+type match1 { Spelling spelling, Negated bool }
+
+// named is the flag of spellings that o names: by name, by --no-name for a
+// switch, then by its one-letter alias.
+func named(spellings []spelling, o option) Option[match1] {
+	for s in spellings { if s.name == o.Name { return Some[match1]{Value: match1{Spelling: s, Negated: false}} } }
+	for s in spellings { if o.Long && s.kind == switchKind && "no-"+s.name == o.Name { return Some[match1]{Value: match1{Spelling: s, Negated: true}} } }
+	for s in spellings { if s.alias != "" && s.alias == o.Name { return Some[match1]{Value: match1{Spelling: s, Negated: false}} } }
+	None
+}
+
+// The reference's own flags, known at every command. The last three are not
+// ported (parity/routing.md), so they are refused by name.
+let everywhere = []spelling{
+	spelling{name: "help", alias: "h", kind: switchKind},
+	spelling{name: "version", alias: "v", kind: switchKind},
+	spelling{name: "wizard", alias: "", kind: switchKind},
+	spelling{name: "completions", alias: "", kind: textKind},
+	spelling{name: "log-level", alias: "", kind: textKind},
+}
+
+func below(l Level, name string) Option[Level] {
+	for c in l.Commands { if c.Name == name { return Some[Level]{Value: c} } }
+	None
+}
+
+func count(names []string, name string) int {
+	let mut n = 0
+	for x in names { if x == name { n = n + 1 } }
+	n
+}
+
+// Read reads args, the words after the program's name, against the tree
+// under root. As in the reference, a request for help or the version wins over a
+// wrong command line, and a request made twice is itself wrong.
+func Read(root Level, args []string) Line fails Refused {
+	let mut end = len(args)
+	for i, arg in args {
+		if arg == "--" {
+			end = i
+			break
+		}
+	}
+	let tokens = lex(args[:end])
+	let mut level = root
+	let mut spellings = spellingsOf(root)
+	let mut path = []string{}
+	let mut flags = []string{}
+	let mut words = []string{}
+	let mut asked = []string{}
+	let mut badAsk = ""
+	let mut bad = ""
+	let mut i = 0
+	for i < len(tokens) {
+		let t = tokens[i]
+		i = i + 1
+		match t {
+		case word as w:
+			if len(words) > 0 {
+				words = words.Append(w.Text)
+				continue
+			}
+			match below(level, w.Text) {
+			case Some[Level] as sub:
+				// A command's own flags do not go before a command below it.
+				if len(flags) > 0 && bad == "" { bad = "a flag of " + level.Name + " before " + w.Text }
+				level = sub.Value
+				spellings = spellingsOf(level)
+				path = path.Append(level.Name)
+			case None:
+				words = words.Append(w.Text)
+			}
+		case option as o:
+			let own = named(spellings, o)
+			let found = match if own != None { own } else { named(everywhere, o) } {
+			case None:
+				if bad == "" { bad = "unrecognized flag: " + (if o.Long { "--" } else { "-" }) + o.Name }
+				continue
+			case Some[match1] as m:
+				m.Value
+			}
+			let mut value = o.Given
+			let next = if i < len(tokens) { tokens[i] } else { o }
+			if value == None {
+				match next {
+				case word as w:
+					if found.Spelling.kind != switchKind || truth(w.Text) != None {
+						value = Some[string]{Value: w.Text}
+						i = i + 1
+					}
+				case option:
+				}
+			}
+			let mut wrong = ""
+			let text = match value {
+			case Some[string] as v:
+				if found.Negated { wrong = "--" + o.Name + " takes no value" }
+				v.Value
+			case None:
+				if found.Spelling.kind != switchKind { wrong = "--" + found.Spelling.name + " needs a value" }
+				if found.Negated { "false" } else { "true" }
+			}
+			let mut item = ""
+			if wrong == "" {
+				item = written(found.Spelling, text) catch {
+				case Refused as r:
+					wrong = r.Reason
+					""
+				}
+			}
+			if own == None {
+				asked = asked.Append(found.Spelling.name)
+				if badAsk == "" { badAsk = wrong }
+			} else {
+				flags = flags.Append(item)
+				if bad == "" { bad = wrong }
+			}
+		}
+	}
+	if badAsk != "" { return Refused{Reason: badAsk} }
+	for s in everywhere {
+		let times = count(asked, s.name)
+		if times == 0 { continue }
+		if times > 1 { return Refused{Reason: "--" + s.name + " is given more than once"} }
+		match s.name {
+		case "help":
+			return Help{Path: path}
+		case "version":
+			return Version
+		case _:
+			return Refused{Reason: "--" + s.name + " is not in this okra"}
+		}
+	}
+	if bad != "" { return Refused{Reason: bad} }
+	if end < len(args) { for arg in args[end+1:] { words = words.Append(arg) } }
+	if len(words) > 0 && len(level.Commands) > 0 && len(level.Flags) == 0 { return Refused{Reason: "unknown command: " + words[0]} }
+	let mut out = path
+	for f in flags { out = out.Append(f) }
+	if len(words) > 0 {
+		out = out.Append("--")
+		for w in words { out = out.Append(w) }
+	}
+	Run{Words: out}
+}
+
+func spellingsOf(l Level) []spelling {
+	let mut out = []spelling{}
+	for f in l.Flags { out = out.Append(spellingOf(f)) }
+	out
+}
+
+// ---- tests
+
+let sample = Level{Name: "okra", Flags: []flag.Flag{}, Commands: []Level{
+	Level{Name: "clean", Flags: []flag.Flag{flag.Bool("all", false, "a, -z").WithAlias("a").Repeated(), flag.Int("days", 0, "days").WithAlias("d").Repeated(), flag.String("size", "", "size").Repeated()}, Commands: []Level{}},
+}}
+
+func shown(args string) string {
+	let line = Read(sample, strings.Fields(args)) catch {
+	case Refused:
+		return "refused"
+	}
+	match line {
+	case Help as h:
+		"help " + strings.Join(h.Path, " ")
+	case Version:
+		"version"
+	case Run as r:
+		strings.Join(r.Words, " ")
+	}
+}
+
+test ASingleDashIsLetters {
+	assert shown("clean -all") == "refused"
+	assert shown("clean -days 30") == "refused"
+	assert shown("clean -ad 30 x") == "clean --all=true --days=30 -- x"
+	assert shown("clean -ad=30") == "clean --all=true --days=30"
+}
+
+test ANumberIsDecimal {
+	for bad in []string{"0x10", "1_0", "1.5", "", "3.", "9007199254740992", "1e400"} { assert shown("clean --days="+bad) == "refused" }
+	assert shown("clean --days=1e1") == "clean --days=10"
+	assert shown("clean --days -5") == "clean --days=-5"
+	assert shown("clean --days +.5e1") == "clean --days=5"
+}
+
+test ASwitchTakesOnlyAWordThatIsOne {
+	assert shown("clean --all no") == "clean --all=false"
+	assert shown("clean --all maybe") == "clean --all=true -- maybe"
+	assert shown("clean --no-all") == "clean --all=false"
+	assert shown("clean --no-all yes") == "refused"
+}
+
+test HelpWinsOverAWrongLine {
+	assert shown("clean --bogus -h") == "help clean"
+	assert shown("nothing --help") == "help "
+	assert shown("--help --help") == "refused"
+	assert shown("clean -- --help") == "clean -- --help"
+}

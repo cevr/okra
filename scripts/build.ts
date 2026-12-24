@@ -49,3 +49,10 @@ await run(process.env.ERGO ?? "ergo", [
   "-o",
   "bin/okra-ergo-parity",
 ]);
+// The command-line parser alone: parity/argv.ts reads its answers.
+await run(process.env.ERGO ?? "ergo", [
+  "build",
+  "ergo/cmd/argv-probe",
+  "-o",
+  "bin/okra-argv-probe",
+]);
