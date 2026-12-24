@@ -1,5 +1,6 @@
 import json
 import okraport/jsview
+import slices
 import strconv
 import strings
 import utf8
@@ -69,6 +70,14 @@ func Without(i Index, s Spec) Index {
 	let mut kept = []Entry{}
 	for x in i.Entries { if !Matches(x.Spec, s) { kept = kept.Append(x) } }
 	Index{Version: i.Version, Entries: kept}
+}
+
+// WithoutAll drops every entry of the specs of old.
+func WithoutAll(i Index, old []Entry) Index {
+	Index{Version: i.Version, Entries: slices.Filter(i.Entries, func(e Entry) bool {
+		for o in old { if Matches(e.Spec, o.Spec) { return false } }
+		true
+	})}
 }
 
 func Has(i Index, s Spec) bool { Find(i, s) != None }

@@ -2,6 +2,7 @@ import filepath
 import fs
 import okraport/repo
 import okraport/tree
+import strconv
 import strings
 
 // The cache tree. Removal is package tree's: a link goes, its target stays.
@@ -85,6 +86,46 @@ func Remove(path string) fails RemoveFailed needs fs.Files | fs.Writes {
 	tree.Remove(path) catch {
 	case tree.Kept:
 		return RemoveFailed{Path: path}
+	}
+}
+
+let retired = ".clean-"
+
+// Retire moves the trees at paths into a hidden folder of dir. One that cannot
+// be moved is removed where it is, if the host allows that.
+func Retire(dir string, paths []string) needs fs.Files | fs.Writes {
+	let bin = fs.MkdirTemp(dir, retired) catch {
+	case _:
+		""
+	}
+	for i, path in paths {
+		if bin != "" && movedTo(path, filepath.Join([]string{bin, strconv.Itoa(i)})) { continue }
+		Remove(path) catch {
+		case RemoveFailed:
+		}
+	}
+}
+
+func movedTo(path string, to string) bool needs fs.Writes {
+	fs.Writes.Rename(path, to) catch {
+	case _:
+		return false
+	}
+	true
+}
+
+// Sweep removes every folder Retire filled.
+func Sweep(dir string) needs fs.Files | fs.Writes {
+	let entries = fs.Files.ReadDir(dir) catch {
+	case _:
+		return
+	}
+	for e in entries {
+		if strings.HasPrefix(e, retired) {
+			Remove(filepath.Join([]string{dir, e})) catch {
+			case RemoveFailed:
+			}
+		}
 	}
 }
 

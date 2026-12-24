@@ -37,6 +37,9 @@ func Drop(s Shelf, path string) {
 	s.paths.Set(kept)
 }
 
+func Retire(s Shelf, paths []string) { for p in paths { Drop(s, p) } }
+func Sweep(_ Shelf)                  {}
+
 func Clear(s Shelf) { s.paths.Set(Map[string, bool]{}) }
 
 // Heard is a repo.Progress that keeps what it was told.

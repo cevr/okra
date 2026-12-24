@@ -39,6 +39,11 @@ type Checkouts {
 	Measure(path string) int,
 	// Drop removes path; one the host will not remove stays.
 	Drop(path string),
+	// Retire takes the checkouts at paths out of their places, so that none is
+	// found half removed; Sweep removes what was retired, and what a run that
+	// was stopped left so. One the host will not remove stays where it is.
+	Retire(paths []string),
+	Sweep(),
 	// Clear removes every checkout, in the index or not.
 	Clear(),
 }
@@ -158,7 +163,7 @@ func Clean(c Cache, how CleanHow) Cleaned fails NothingAsked | BadSize {
 				Checkouts.Clear()
 				save(EmptyIndex())
 			} else {
-				for e in chosen { forget(e.Spec, e.Path) }
+				retire(chosen)
 			}
 		}
 		Cleaned{Cached: len(entries), Chosen: chosen, Freed: total(chosen)}
@@ -171,7 +176,10 @@ func picked(entries []Entry, how CleanHow) []Entry fails BadSize needs time.Cloc
 	match how.Days {
 	case None:
 	case Some[int] as d:
-		let cutoff = now() - int64(d.Value)*dayMillis
+		// A date is at most 1e8 days from 1970 (ECMA-262), so past that the
+		// count of days chooses the same entries, and int64 does not overflow.
+		let days = if d.Value > mostDays { mostDays } else if d.Value < -mostDays { -mostDays } else { d.Value }
+		let cutoff = now() - int64(days)*dayMillis
 		chosen = slices.Filter(chosen, func(e Entry) bool { stale(e, cutoff) })
 	}
 	match how.MaxSize {
@@ -190,14 +198,9 @@ func picked(entries []Entry, how CleanHow) []Entry fails BadSize needs time.Cloc
 // prune removes the entries unused for UnusedDays and counts them.
 func prune() int needs Catalog | Checkouts | time.Clock {
 	let cutoff = now() - int64(UnusedDays)*dayMillis
-	let mut pruned = 0
-	for e in Catalog.Load().Entries {
-		if stale(e, cutoff) {
-			forget(e.Spec, e.Path)
-			pruned = pruned + 1
-		}
-	}
-	pruned
+	let old = slices.Filter(Catalog.Load().Entries, func(e Entry) bool { stale(e, cutoff) })
+	retire(old)
+	len(old)
 }
 
 func held(s Spec) Entry fails NotCached needs Catalog {
@@ -207,6 +210,22 @@ func held(s Spec) Entry fails NotCached needs Catalog {
 	case Some[Entry] as e:
 		e.Value
 	}
+}
+
+let mostDays = 1000000000
+
+// retire removes the checkouts and the entries of old. The checkouts leave
+// their places together and the index is written once, so the cost does not
+// grow with the index for each one, and a run that is killed leaves at most
+// the moment between the two unnoted. An entry that another run added
+// meanwhile stays: the index is read again here.
+func retire(old []Entry) needs Catalog | Checkouts {
+	if len(old) == 0 { return }
+	let mut paths = []string{}
+	for e in old { paths = paths.Append(e.Path) }
+	Checkouts.Retire(paths)
+	save(WithoutAll(Catalog.Load(), old))
+	Checkouts.Sweep()
 }
 
 // forget removes the checkout at path and the entries of s.

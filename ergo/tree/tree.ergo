@@ -41,6 +41,31 @@ func Remove(path string) fails Kept needs fs.Files | fs.Writes {
 	}
 }
 
+// RemoveWhole removes path as Remove does, or leaves all of it: every folder of
+// it is looked at first, and one that may not be changed keeps the tree.
+func RemoveWhole(path string) fails Kept needs fs.Files | fs.Writes {
+	try Check(path)
+	try Remove(path)
+}
+
+// Check fails where a folder of the tree may not be read or changed.
+func Check(path string) fails Kept needs fs.Files {
+	let info = fs.Files.Lstat(path) catch {
+	case fs.NotFound:
+		return
+	case _:
+		return Kept{Path: path}
+	}
+	if !info.Dir { return }
+	let entries = fs.Files.ReadDir(path) catch {
+	case _:
+		return Kept{Path: path}
+	}
+	// Owner write and search, the last two of its three bits.
+	if len(entries) > 0 && (info.Perm/64)%4 != 3 { return Kept{Path: path} }
+	for entry in entries { try Check(filepath.Join([]string{path, entry})) }
+}
+
 // removal is what one Remove did in the case's own folder of the host.
 type removal {
 	Saw() string,

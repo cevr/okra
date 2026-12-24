@@ -50,6 +50,9 @@ func Drop(f Folder, path string) {
 	}
 }
 
+func Retire(f Folder, paths []string) { with f.host { cachefile.Retire(f.dir, paths) } }
+func Sweep(f Folder)                  { with f.host { cachefile.Sweep(f.dir) } }
+
 func Clear(f Folder) {
 	with f.host {
 		cachefile.Clear(f.dir) catch {
