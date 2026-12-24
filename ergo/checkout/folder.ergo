@@ -6,14 +6,15 @@ import okraport/cachefile
 import okraport/gitexec
 import okraport/registryhttp
 import okraport/repo
+import okraport/staging
 import scope
 
 // Folder is the cache folder: git clones and unpacked registry tarballs,
 // reached through the host where New ran.
-type Folder { dir string, transport registryhttp.Transport, host Context[fs.Files | fs.Writes | exec.Runner | http.Network] } implements repo.Checkouts
+type Folder { dir string, transport registryhttp.Transport, host Context[fs.Files | fs.Writes | exec.Runner | http.Network | staging.Ground | Scheduler] } implements repo.Checkouts
 
-func New(dir string, transport registryhttp.Transport) Folder needs fs.Files | fs.Writes | exec.Runner | http.Network {
-	Folder{dir: dir, transport: transport, host: scope.InForce[fs.Files | fs.Writes | exec.Runner | http.Network]()}
+func New(dir string, transport registryhttp.Transport) Folder needs fs.Files | fs.Writes | exec.Runner | http.Network | staging.Ground | Scheduler {
+	Folder{dir: dir, transport: transport, host: scope.InForce[fs.Files | fs.Writes | exec.Runner | http.Network | staging.Ground | Scheduler]()}
 }
 
 func Open(f Folder)                         { with f.host { cachefile.Ensure(f.dir) } }
@@ -42,21 +43,20 @@ func Refresh(f Folder, path string) fails repo.RefreshRefused {
 }
 
 // Drop leaves a tree the host will not remove, as the reference does.
-func Drop(f Folder, path string) {
+func Drop(f Folder, e repo.Entry) {
 	with f.host {
-		cachefile.Remove(path) catch {
-		case cachefile.RemoveFailed:
+		match cachefile.Inside(f.dir, e.Spec, e.Path) {
+		case Some[string] as path:
+			cachefile.Remove(path.Value) catch {
+			case cachefile.RemoveFailed:
+			}
+		case None:
 		}
 	}
 }
 
-func Retire(f Folder, paths []string) { with f.host { cachefile.Retire(f.dir, paths) } }
-func Sweep(f Folder)                  { with f.host { cachefile.Sweep(f.dir) } }
-
-func Clear(f Folder) {
-	with f.host {
-		cachefile.Clear(f.dir) catch {
-		case cachefile.RemoveFailed:
-		}
-	}
-}
+func Retire(f Folder, old []repo.Entry) []string { with f.host { cachefile.Retire(f.dir, old) } }
+func Unfinished(f Folder) []string               { with f.host { cachefile.Unfinished(f.dir) } }
+func Sweep(f Folder)                             { with f.host { cachefile.Sweep(f.dir) } }
+func Fold(f Folder, old []repo.Entry)            { with f.host { cachefile.Fold(f.dir, old) } }
+func Strays(f Folder, emptied bool) []string     { with f.host { cachefile.Strays(f.dir, emptied) } }

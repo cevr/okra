@@ -1,7 +1,9 @@
 import filepath
 import fs
+import okraport/disk
 import okraport/repo
 import okraport/skills
+import okraport/staging
 import strings
 
 // The skills folder: installed skill folders and .skill-lock.json.
@@ -23,11 +25,15 @@ func Dir(skillsDir Option[string], home Option[string]) string {
 }
 
 // Store keeps the lock in .skill-lock.json of the skills folder.
-type Store { files fs.Files, writes fs.Writes, dir string } implements skills.Locks
+// Save works in a room of the folder, so a caller other than a test holds the
+// folder's turn (package staging).
+type Store { files fs.Files, writes fs.Writes, ground staging.Ground, dir string } implements skills.Locks
 
-func New(files fs.Files, writes fs.Writes, dir string) Store { Store{files: files, writes: writes, dir: dir} }
+func New(files fs.Files, writes fs.Writes, ground staging.Ground, dir string) Store { Store{files: files, writes: writes, ground: ground, dir: dir} }
 
-func lockPath(s Store) string { filepath.Join([]string{s.dir, ".skill-lock.json"}) }
+func lockPath(s Store) string { filepath.Join([]string{s.dir, lockName}) }
+
+let lockName = ".skill-lock.json"
 
 func Load(s Store) skills.Lock fails skills.LockFailed {
 	let path = lockPath(s)
@@ -49,9 +55,15 @@ func Save(s Store, l skills.Lock) fails skills.LockFailed {
 	case _:
 		return skills.LockFailed
 	}
-	s.writes.WriteFile(lockPath(s), skills.Encode(l)) catch {
-	case _:
+	disk.MayReplace(s.files, lockPath(s)) catch {
+	case fs.Denied:
 		return skills.LockFailed
+	}
+	with context { fs.Files: s.files, fs.Writes: s.writes, staging.Ground: s.ground } {
+		staging.Replace(s.dir, lockName, skills.Encode(l)) catch {
+		case _:
+			return skills.LockFailed
+		}
 	}
 }
 

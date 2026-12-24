@@ -6,7 +6,11 @@ import time
 
 // Note is a step of a fetch, told before the step's work starts: a
 // download may take minutes, and its answer comes only at the end.
-type Note = Refetching{Spec Spec} | Fetching{Spec Spec} | Refreshing{Spec Spec} | RefreshFailed{Spec Spec}
+//
+// Of a clean: Unfinished is a checkout an ended run was removing, which this
+// one removed, or on a dry run would. LeftAlone is what a clean did not touch,
+// since okra's index does not name it as okra's.
+type Note = Refetching{Spec Spec} | Fetching{Spec Spec} | Refreshing{Spec Spec} | RefreshFailed{Spec Spec} | Unfinished{Path string, DryRun bool} | LeftAlone{Path string}
 
 // Progress hears the steps of a fetch while it runs.
 type Progress {
@@ -37,15 +41,22 @@ type Checkouts {
 	Describe(path string) string,
 	// Measure is the bytes under path.
 	Measure(path string) int,
-	// Drop removes path; one the host will not remove stays.
-	Drop(path string),
-	// Retire takes the checkouts at paths out of their places, so that none is
+	// Drop removes the checkout of e; one the host will not remove stays.
+	Drop(e Entry),
+	// Retire takes the checkouts of old out of their places, so that none is
 	// found half removed; Sweep removes what was retired, and what a run that
-	// was stopped left so. One the host will not remove stays where it is.
-	Retire(paths []string),
+	// was stopped left so. One the host will not remove stays where it is. It
+	// answers the paths it left because they are not among the checkouts.
+	Retire(old []Entry) []string,
 	Sweep(),
-	// Clear removes every checkout, in the index or not.
-	Clear(),
+	// Unfinished is the places whose checkouts a stopped run retired and did
+	// not remove.
+	Unfinished() []string,
+	// Fold removes the folders above old's checkouts that are empty now.
+	Fold(old []Entry),
+	// Strays is what is among the checkouts and not okra's: what only looks
+	// retired and, when emptied, whatever holds a file still.
+	Strays(emptied bool) []string,
 }
 
 // Cache is Repos over an index, the checkouts, a clock and a Progress.
@@ -77,7 +88,7 @@ func obtain(s Spec, force bool) (string, int, Option[string], Came) fails FetchF
 		let clone = Checkouts.IsClone(e.Path)
 		if force {
 			Progress.Tell(Refetching{Spec: s})
-			forget(s, e.Path)
+			forget(e)
 		} else if clone {
 			let came = if s.Version == None {
 				Progress.Tell(Refreshing{Spec: s})
@@ -137,7 +148,7 @@ func Remove(c Cache, spec string) Removed fails InvalidSpec | NotCached {
 		Checkouts.Open()
 		let s = try Parse(spec)
 		let e = try held(s)
-		forget(s, e.Path)
+		forget(e)
 		Removed{Spec: s, Entry: e}
 	}
 }
@@ -156,18 +167,29 @@ func Clean(c Cache, how CleanHow) Cleaned fails NothingAsked | BadSize {
 	with c.held {
 		Checkouts.Open()
 		if !how.All && how.Days == None && how.MaxSize == None { return NothingAsked }
+		let unfinished = Checkouts.Unfinished()
+		if !how.DryRun { finish(unfinished) }
 		let entries = Catalog.Load().Entries
 		let chosen = if how.All || len(entries) == 0 { entries } else { try picked(entries, how) }
 		if !how.DryRun && len(entries) > 0 {
-			if how.All {
-				Checkouts.Clear()
-				save(EmptyIndex())
-			} else {
-				retire(chosen)
-			}
+			retire(chosen)
+			if how.All { Checkouts.Fold(chosen) }
 		}
+		for path in unfinished {
+			if len(slices.Filter(chosen, func(e Entry) bool { e.Path == path })) == 0 { Progress.Tell(Unfinished{Path: path, DryRun: how.DryRun}) }
+		}
+		if !how.DryRun { for path in Checkouts.Strays(how.All) { Progress.Tell(LeftAlone{Path: path}) } }
 		Cleaned{Cached: len(entries), Chosen: chosen, Freed: total(chosen)}
 	}
+}
+
+// finish ends what a stopped clean began: the entries of the checkouts it had
+// retired leave the index, and then the checkouts go.
+func finish(places []string) needs Catalog | Checkouts {
+	let current = Catalog.Load()
+	let gone = slices.Filter(current.Entries, func(e Entry) bool { slices.Contains(places, e.Path) })
+	if len(gone) > 0 { save(WithoutAll(current, gone)) }
+	Checkouts.Sweep()
 }
 
 // picked is the entries that Days and MaxSize both choose.
@@ -196,7 +218,7 @@ func picked(entries []Entry, how CleanHow) []Entry fails BadSize needs time.Cloc
 }
 
 // prune removes the entries unused for UnusedDays and counts them.
-func prune() int needs Catalog | Checkouts | time.Clock {
+func prune() int needs Catalog | Checkouts | Progress | time.Clock {
 	let cutoff = now() - int64(UnusedDays)*dayMillis
 	let old = slices.Filter(Catalog.Load().Entries, func(e Entry) bool { stale(e, cutoff) })
 	retire(old)
@@ -219,20 +241,18 @@ let mostDays = 1000000000
 // grow with the index for each one, and a run that is killed leaves at most
 // the moment between the two unnoted. An entry that another run added
 // meanwhile stays: the index is read again here.
-func retire(old []Entry) needs Catalog | Checkouts {
+func retire(old []Entry) needs Catalog | Checkouts | Progress {
 	if len(old) == 0 { return }
-	let mut paths = []string{}
-	for e in old { paths = paths.Append(e.Path) }
-	Checkouts.Retire(paths)
+	for path in Checkouts.Retire(old) { Progress.Tell(LeftAlone{Path: path}) }
 	save(WithoutAll(Catalog.Load(), old))
 	Checkouts.Sweep()
 }
 
-// forget removes the checkout at path and the entries of s.
-func forget(s Spec, path string) needs Catalog | Checkouts {
-	Checkouts.Drop(path)
+// forget removes the checkout of e and its entries.
+func forget(e Entry) needs Catalog | Checkouts {
+	Checkouts.Drop(e)
 	let current = Catalog.Load()
-	if Has(current, s) { save(Without(current, s)) }
+	if Has(current, e.Spec) { save(Without(current, e.Spec)) }
 }
 
 func save(i Index) needs Catalog {

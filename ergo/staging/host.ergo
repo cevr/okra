@@ -1,0 +1,111 @@
+import fs
+import os
+import sync
+
+// Host is the Ground of the machine okra runs on.
+type Host { host fs.Host } implements Ground
+
+func NewHost() Host needs Ambient { Host{host: fs.NewHost()} }
+
+func Link(h Host, path string) Option[string] {
+	let there = fs.IsLink(h.host, path) catch {
+	case _:
+		return None
+	}
+	if !there { return None }
+	let text = fs.Readlink(h.host, path) catch {
+	case _:
+		return None
+	}
+	Some[string]{Value: text}
+}
+
+func Tie(h Host, path string, text string) fails fs.NotFound | fs.Denied | fs.Failed { try fs.Symlink(h.host, text, path) }
+
+// Lock waits for nothing: a wait would leave std's gate file beside the folder.
+func Lock(h Host, dir string) Taking {
+	let got = fs.LockFile(h.host, dir, 0s) catch {
+	case _:
+		return Unlockable
+	}
+	match got {
+	case Some[fs.FileLock] as l:
+		Taken{Lock: l.Value}
+	case None:
+		Busy
+	}
+}
+
+func Unlock(h Host, l fs.FileLock) { fs.UnlockFile(h.host, l) }
+
+// Ties is a Ground for a disk in memory, which has no links and one process.
+type Ties { made sync.Ref[Map[string, string]] } implements Ground
+
+func NewTies() Ties { Ties{made: sync.NewRef[Map[string, string]](Map[string, string]{})} }
+
+func Link(t Ties, path string) Option[string] { t.made.Get().Get(path) }
+
+func Tie(t Ties, path string, text string) fails fs.Failed {
+	if t.made.Get().Get(path) != None { return fs.Failed{Path: path, Reason: "file exists"} }
+	let mut next = t.made.Get()
+	next[path] = text
+	t.made.Set(next)
+}
+
+func Lock(_ Ties, _ string) Taking { Unlockable }
+
+func Unlock(_ Ties, _ fs.FileLock) {}
+
+// sorting is what Clear did in the case's own folder of the host.
+type sorting {
+	Saw() string,
+	// OnlyMarkedGoes: rooms of okra's own area go with it, and everything that
+	// only looks like one stays: a folder of the area's name with no mark, one
+	// whose mark says something else, a link out, and a stray file in the area.
+	law OnlyMarkedGoes() { sorting.Saw() == "" },
+}
+
+type sorted { saw string } implements sorting
+
+func Saw(s sorted) string { s.saw }
+
+let inTestFolder = context needs os.TestAmbient { sorting: sortedOn(fs.NewTestHost()) }
+
+func sortedOn(host fs.Host) sorted {
+	let saw = with context { fs.Files: host, fs.Writes: host, Ground: Host{host: host} } {
+		lookAlikes(host) catch {
+		case fs.NotFound as e:
+			"not found " + e.Path
+		case fs.Denied as e:
+			"denied " + e.Path
+		case fs.Failed as e:
+			e.Path + ": " + e.Reason
+		}
+	}
+	sorted{saw: saw}
+}
+
+func lookAlikes(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | Ground {
+	let kept = []string{"d/.okra-staging/1-1/x", "d/.okra-staging-2/1-1/x", "d/.okra-1/new/x", "d/.clean-1/0/x", "out/1-1/x"}
+	for file in kept {
+		try fs.Writes.MkdirAll(file[:len(file)-2])
+		try fs.Writes.WriteFile(file, "x")
+	}
+	try fs.Symlink(host, "of somebody else", "d/.okra-staging-2.mark")
+	try fs.Symlink(host, "../out", "d/.okra-staging-3")
+	let room = try Room("d", "7")
+	try fs.Writes.WriteFile(room+"/x", "x")
+	if room != "d/.okra-staging-4/7-1" { return "made " + room }
+	if len(Rooms("d")) != 1 { return "rooms" }
+	Clear("d")
+	if isThere("d/.okra-staging-4") || isThere("d/.okra-staging-4.mark") { return "left its own" }
+	for file in kept { if !isThere(file) { return "removed " + file } }
+	if !isThere("d/.okra-staging-3") || !isThere("d/.okra-staging-2.mark") { return "removed a link" }
+	if len(Foreign("d")) != 6 { return "named \(len(Foreign("d")))" }
+	let again = try Room("d", "7")
+	try fs.Writes.WriteFile("d/.okra-staging-4/mine", "x")
+	Clear("d")
+	if isThere(again) || !isThere("d/.okra-staging-4/mine") { return "a stray file in the area" }
+	if len(Foreign("d")) != 7 { return "a stray file is not named" }
+	""
+}

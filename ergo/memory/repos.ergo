@@ -31,16 +31,21 @@ func Download(s Shelf, _ repo.Spec, path string) fails repo.FetchFailed {
 	s.paths.Set(paths)
 }
 
-func Drop(s Shelf, path string) {
+func Drop(s Shelf, e repo.Entry) {
 	let mut kept = Map[string, bool]{}
-	for p, _ in s.paths.Get() { if p != path { kept[p] = true } }
+	for p, _ in s.paths.Get() { if p != e.Path { kept[p] = true } }
 	s.paths.Set(kept)
 }
 
-func Retire(s Shelf, paths []string) { for p in paths { Drop(s, p) } }
-func Sweep(_ Shelf)                  {}
+func Retire(s Shelf, old []repo.Entry) []string {
+	for e in old { Drop(s, e) }
+	[]string{}
+}
 
-func Clear(s Shelf) { s.paths.Set(Map[string, bool]{}) }
+func Unfinished(_ Shelf) []string     { []string{} }
+func Sweep(_ Shelf)                   {}
+func Fold(_ Shelf, _ []repo.Entry)    {}
+func Strays(_ Shelf, _ bool) []string { []string{} }
 
 // Heard is a repo.Progress that keeps what it was told.
 type Heard { notes sync.Ref[[]repo.Note] } implements repo.Progress

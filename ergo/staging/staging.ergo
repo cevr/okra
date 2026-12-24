@@ -1,0 +1,280 @@
+import filepath
+import fs
+import okraport/tree
+import strconv
+import strings
+
+// Where okra keeps work it has not finished, inside a folder it changes: the
+// skills folder or the repo cache. There is one place, the area, and a link
+// beside it, the mark, whose text says that okra made the area. The mark is
+// made before the area and removed after it, each in one host call, so an area
+// of okra's never stands without its mark, wherever a run is killed. A folder,
+// file or link without the mark is somebody else's whatever its name, and
+// nothing here changes it.
+//
+// Only the holder of the folder's Turn makes or removes rooms. So a room that
+// is there when a run takes its turn was left by a run that ended.
+
+// Ground is what staging needs of the host beyond fs.Files and fs.Writes.
+type Ground {
+	// Link is the text of the symbolic link at path; none when it is no link.
+	Link(path string) Option[string],
+	// Tie makes a symbolic link at path, where nothing may be yet.
+	Tie(path string, text string) fails fs.NotFound | fs.Denied | fs.Failed,
+	// Lock takes the folder's lock if it is free. The host gives it back when
+	// the process ends, however it ends.
+	Lock(dir string) Taking,
+	Unlock(l fs.FileLock),
+}
+
+// Taking is what asking for a lock gave. Unlockable is a file system with no
+// locks: work there goes on as if alone.
+type Taking = Taken{Lock fs.FileLock} | Busy{} | Unlockable{}
+
+// Turn is the right to change what is staged in a folder.
+type Turn { lock Option[fs.FileLock] }
+
+let base = ".okra-staging"
+let suffix = ".mark"
+
+func markText(area string) string { "okra made " + area + " beside this link and removes it" }
+
+func at(dir string, name string) string { filepath.Join([]string{dir, name}) }
+
+func isFolder(path string) bool needs fs.Files {
+	let info = fs.Files.Lstat(path) catch {
+	case _:
+		return false
+	}
+	info.Dir
+}
+
+func isThere(path string) bool needs fs.Files {
+	let _ = fs.Files.Lstat(path) catch {
+	case _:
+		return false
+	}
+	true
+}
+
+func names(dir string) []string needs fs.Files {
+	fs.Files.ReadDir(dir) catch {
+	case _:
+		[]string{}
+	}
+}
+
+// TryTake is the turn at dir, or none while another run has it.
+func TryTake(dir string) Option[Turn] needs fs.Files | Ground {
+	// Asking for the lock of a missing path would make a file there.
+	let info = fs.Files.Stat(dir) catch {
+	case _:
+		return Some[Turn]{Value: Turn{lock: None}}
+	}
+	if !info.Dir { return Some[Turn]{Value: Turn{lock: None}} }
+	match Ground.Lock(dir) {
+	case Taken as t:
+		Some[Turn]{Value: Turn{lock: Some[fs.FileLock]{Value: t.Lock}}}
+	case Unlockable:
+		Some[Turn]{Value: Turn{lock: None}}
+	case Busy:
+		None
+	}
+}
+
+// Take waits for the turn at dir.
+func Take(dir string) Turn needs fs.Files | Ground | Scheduler {
+	for {
+		match TryTake(dir) {
+		case Some[Turn] as t:
+			return t.Value
+		case None:
+			Scheduler.Sleep(20ms)
+		}
+	}
+}
+
+func Give(t Turn) needs Ground {
+	match t.lock {
+	case Some[fs.FileLock] as l:
+		Ground.Unlock(l.Value)
+	case None:
+	}
+}
+
+func marked(dir string, area string) bool needs Ground { Ground.Link(at(dir, area+suffix)) == Some[string]{Value: markText(area)} }
+
+// areas is the names of okra's own areas in dir, the folder made or not yet.
+func areas(dir string) []string needs fs.Files | Ground {
+	let mut out = []string{}
+	for entry in names(dir) {
+		if strings.HasPrefix(entry, base) && strings.HasSuffix(entry, suffix) {
+			let area = entry[:len(entry)-len(suffix)]
+			if marked(dir, area) { out = out.Append(area) }
+		}
+	}
+	out
+}
+
+// Pending is whether something of okra's is still in dir.
+func Pending(dir string) bool needs fs.Files | Ground { len(areas(dir)) > 0 }
+
+// isRoom is whether name is one Room gives: digits and dashes.
+func isRoom(name string) bool {
+	for c in name { if c != '-' && (c < '0' || c > '9') { return false } }
+	name != ""
+}
+
+// areaIn is an area of okra's in dir, made when there is none. A name that
+// somebody else has is passed over.
+func areaIn(dir string) string fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | Ground {
+	let mut n = 1
+	for n <= 100 {
+		let area = if n == 1 { base } else { base + "-" + strconv.Itoa(n) }
+		let path = at(dir, area)
+		if !marked(dir, area) && !isThere(path) && !isThere(path+suffix) {
+			try Ground.Tie(path+suffix, markText(area)) catch {
+			case fs.Failed as e:
+				// Another task of this run may have been first.
+				if !marked(dir, area) { return e }
+			}
+		}
+		if marked(dir, area) {
+			try fs.Writes.Mkdir(path, fs.PrivateDir()) catch {
+			case fs.Exists:
+			}
+			if isFolder(path) { return path }
+		}
+		n = n + 1
+	}
+	return fs.Failed{Path: dir, Reason: "no free name for " + base}
+}
+
+// Room is a new folder in dir's area for one piece of work; label is digits.
+func Room(dir string, label string) string fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | Ground { try fs.MkdirTemp(try areaIn(dir), label+"-") }
+
+// Rooms is the rooms that are in dir.
+func Rooms(dir string) []string needs fs.Files | Ground {
+	let mut out = []string{}
+	for area in areas(dir) {
+		if !isFolder(at(dir, area)) { continue }
+		for room in names(at(dir, area)) { if isRoom(room) { out = out.Append(filepath.Join([]string{dir, area, room})) } }
+	}
+	out
+}
+
+// Note is the file of a room that says what the room is for. It is the first
+// thing Close removes: a room without one holds nothing anybody needs.
+func Note(room string) string { at(room, "note") }
+
+// Close removes a room. What the host keeps of it a later Clear tries again.
+func Close(room string) needs fs.Files | fs.Writes {
+	fs.Writes.Remove(Note(room)) catch {
+	case _:
+	}
+	tree.Remove(room) catch {
+	case tree.Kept:
+	}
+}
+
+// Clear removes every room of dir, and the areas that are then empty.
+func Clear(dir string) needs fs.Files | fs.Writes | Ground {
+	for room in Rooms(dir) { Close(room) }
+	Tidy(dir)
+}
+
+// Tidy removes the areas of dir that are empty; one with a room in it stays.
+func Tidy(dir string) needs fs.Files | fs.Writes | Ground {
+	for area in areas(dir) {
+		let path = at(dir, area)
+		if isFolder(path) {
+			fs.Writes.Remove(path) catch {
+			case _:
+			}
+		}
+		if !isThere(path) {
+			fs.Writes.Remove(path + suffix) catch {
+			case _:
+			}
+		}
+	}
+}
+
+// Named is whether an entry is called what okra calls, or once called, what it
+// stages. The name proves nothing.
+func Named(entry string) bool { strings.HasPrefix(entry, ".okra-") || strings.HasPrefix(entry, ".clean-") }
+
+// Foreign is what looks staged in dir and is not okra's.
+func Foreign(dir string) []string needs fs.Files | Ground {
+	let ours = areas(dir)
+	let mut out = []string{}
+	for entry in names(dir) {
+		if !Named(entry) { continue }
+		let mut known = false
+		for area in ours { if entry == area+suffix || (entry == area && isFolder(at(dir, area))) { known = true } }
+		if !known { out = out.Append(at(dir, entry)) }
+	}
+	for area in ours {
+		if !isFolder(at(dir, area)) { continue }
+		for entry in names(at(dir, area)) { if !isRoom(entry) { out = out.Append(filepath.Join([]string{dir, area, entry})) } }
+	}
+	out
+}
+
+// Replace makes the file name of dir hold text, whole or not at all, and keeps
+// its mode. The text is written in a room, so a killed run leaves no stray file
+// beside it. A link is written through, as fs.Writes does.
+func Replace(dir string, name string, text string) fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | Ground {
+	let path = at(dir, name)
+	if Ground.Link(path) != None {
+		try fs.Writes.WriteFile(path, text)
+		return
+	}
+	let room = try Room(dir, "0")
+	let staged = at(room, "text")
+	replaced(path, staged, text) catch {
+	case fs.NotFound as e:
+		Close(room)
+		return e
+	case fs.Denied as e:
+		Close(room)
+		return e
+	case fs.Failed as e:
+		Close(room)
+		return e
+	}
+	Close(room)
+}
+
+func replaced(path string, staged string, text string) fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes {
+	try fs.Writes.WriteFile(staged, text)
+	let was = fs.Files.Stat(path) catch {
+	case _:
+		fs.Info{Name: "", Size: 0, Dir: false, Perm: -1}
+	}
+	if was.Perm >= 0 && was.Perm != (try fs.Files.Stat(staged)).Perm { try fs.Writes.Chmod(staged, modeOf(was.Perm)) }
+	try fs.Writes.Rename(staged, path) catch {
+	case fs.CrossDevice:
+		return fs.Failed{Path: path, Reason: "on another disk than its folder"}
+	}
+}
+
+func modeOf(perm int) fs.Mode { fs.Mode{Owner: access(perm / 64), Group: access(perm / 8), Other: access(perm)} }
+
+// access is the nearest right std names; a write with no read has none.
+func access(bits int) fs.Access {
+	match bits % 8 {
+	case 4:
+		fs.ReadOnly
+	case 5:
+		fs.ReadExecute
+	case 6:
+		fs.ReadWrite
+	case 7:
+		fs.ReadWriteExecute
+	case 1:
+		fs.Execute
+	case _:
+		fs.NoAccess
+	}
+}

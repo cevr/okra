@@ -95,8 +95,8 @@ const mutants = [
   {
     name: "removed-stays-indexed",
     file: "repo/cache.ergo",
-    from: "\t\tforget(s, e.Path)\n\t\tRemoved{",
-    to: "\t\tCheckouts.Drop(e.Path)\n\t\tRemoved{",
+    from: "\t\tforget(e)\n\t\tRemoved{",
+    to: "\t\tCheckouts.Drop(e)\n\t\tRemoved{",
     law: "memory",
   },
   {

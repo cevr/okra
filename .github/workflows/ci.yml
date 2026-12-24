@@ -131,6 +131,7 @@ jobs:
           bun parity/reference.ts "$OKRA_PARITY_SCRATCH/reference"
           bun parity/argv.ts --seed=42 "--reference=$OKRA_PARITY_SCRATCH/reference"
           bun parity/disk.ts "--reference=$OKRA_PARITY_SCRATCH/reference"
+          bun parity/interrupted.ts --kills=5
 
       - name: skills
         run: |

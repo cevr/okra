@@ -1,11 +1,15 @@
 import filepath
 import fs
 import okraport/repo
+import okraport/staging
+import scope
 
 // Store keeps the repo index in metadata.json of the cache folder.
-type Store { files fs.Files, writes fs.Writes, dir string } implements repo.Catalog
+type Store { files fs.Files, writes fs.Writes, host Context[staging.Ground | Scheduler], dir string } implements repo.Catalog
 
-func New(files fs.Files, writes fs.Writes, dir string) Store { Store{files: files, writes: writes, dir: dir} }
+func New(files fs.Files, writes fs.Writes, dir string) Store needs staging.Ground | Scheduler { Store{files: files, writes: writes, host: scope.InForce[staging.Ground | Scheduler](), dir: dir} }
+
+let indexName = "metadata.json"
 
 // Dir is the cache folder under home, as the reference joins it: an unset
 // HOME is the literal "~".
@@ -20,7 +24,7 @@ func Dir(home Option[string]) string {
 }
 
 func Load(s Store) repo.Index {
-	let text = s.files.ReadFile(filepath.Join([]string{s.dir, "metadata.json"})) catch {
+	let text = s.files.ReadFile(filepath.Join([]string{s.dir, indexName})) catch {
 	case _:
 		return repo.EmptyIndex()
 	}
@@ -31,12 +35,25 @@ func Save(s Store, i repo.Index) fails repo.SaveFailed {
 	s.writes.MkdirAll(s.dir) catch {
 	case _:
 	}
-	s.writes.WriteFile(filepath.Join([]string{s.dir, "metadata.json"}), repo.Encode(i)) catch {
+	saved(s, repo.Encode(i)) catch {
 	case fs.NotFound as e:
 		return repo.SaveFailed{Reason: "no such file or directory: " + e.Path}
 	case fs.Denied as e:
 		return repo.SaveFailed{Reason: "permission denied: " + e.Path}
 	case fs.Failed as e:
 		return repo.SaveFailed{Reason: e.Reason}
+	}
+}
+
+func saved(s Store, text string) fails fs.NotFound | fs.Denied | fs.Failed {
+	with context { fs.Files: s.files, fs.Writes: s.writes } {
+		with s.host {
+			let turn = staging.Take(s.dir)
+			scope.OnExit() {
+				staging.Tidy(s.dir)
+				staging.Give(turn)
+			}
+			try staging.Replace(s.dir, indexName, text)
+		}
 	}
 }

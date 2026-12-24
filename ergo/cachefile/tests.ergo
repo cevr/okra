@@ -1,11 +1,13 @@
 import fstest
 import okraport/repo
+import okraport/staging
+import time
 
 // A row-free constructor for the real Store over an isolated in-memory file
 // system. Catalog.LoadSeesSave runs here, never against an owner's cache.
 func NewMemory() Store {
 	let memory = fstest.NewMemory()
-	New(memory, memory, ".cache/repo")
+	with context { staging.Ground: staging.NewTies(), Scheduler: time.NewManual(0) } { New(memory, memory, ".cache/repo") }
 }
 
 let inMemory = context { repo.Catalog: NewMemory() }

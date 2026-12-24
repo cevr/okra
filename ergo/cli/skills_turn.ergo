@@ -1,0 +1,96 @@
+import fs
+import io
+import okraport/skills
+import okraport/staging
+import os
+import scope
+import signal
+import time
+
+// A command that changes the skills holds the skills folder's turn while it
+// does, first settles what an ended run left there, and settles its own work
+// when Ctrl-C ends it. So the folder and the lock agree when a turn begins and
+// when it ends.
+
+// inTurn runs body in setup's turn.
+func inTurn[R](setup SkillsSetup, body own func() fails skills.Failed | skills.DiskRefused needs R) fails skills.Failed | skills.DiskRefused | os.Exit needs R | skills.Locks | fs.Files | fs.Writes | staging.Ground | Scheduler | time.Clock | io.Stderr | Ambient {
+	let turn = match staging.TryTake(setup.Dir) {
+	case Some[staging.Turn] as t:
+		t.Value
+	case None:
+		io.Stderr.Eprintln("Waiting for another okra to finish with " + setup.Dir)
+		staging.Take(setup.Dir)
+	}
+	scope.OnExit() { staging.Give(turn) }
+	try settle(setup)
+	let stops = signal.Watch([]signal.Stop{signal.Interrupt, signal.Terminate, signal.Hangup})
+	scope.OnExit() { signal.Unwatch(stops) }
+	signal.UntilStop(stops, body) catch {
+	case signal.Stopped as s:
+		try settle(setup)
+		return os.Exit{Code: signal.StatusOf(s.Kind), Message: ""}
+	case skills.Failed as e:
+		try settle(setup)
+		return e
+	case skills.DiskRefused as e:
+		try settle(setup)
+		return e
+	}
+	staging.Clear(setup.Dir)
+}
+
+// nameForeign names what only looks like okra's work, which no command changes.
+func nameForeign(setup SkillsSetup) needs fs.Files | staging.Ground | io.Stderr {
+	for path in staging.Foreign(setup.Dir) { io.Stderr.Eprintln("Left alone: " + path + " (okra did not make it)") }
+}
+
+// settle finishes what the rooms of the skills folder say was under way. The
+// rule for a skill an ended run had moved in, and the lock does not have as it
+// is: it is noted in the lock, from where the run got it.
+func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | staging.Ground | time.Clock | io.Stderr {
+	let left = skills.Settle(setup.Dir)
+	for name in left.Back { io.Stderr.Eprintln("Put back " + name + ": an interrupted update had taken it out") }
+	if len(left.In) > 0 || len(left.Out) > 0 {
+		let was = try lockOrFail()
+		let now = isoNow()
+		let mut lock = was
+		let mut said = []string{}
+		for l in left.In {
+			if skills.Records(lock, l) { continue }
+			lock = skills.Record(lock, l.Skill, l.From, now)
+			said = said.Append("Noted in the lock: " + skills.NameOf(l.Skill) + " (an interrupted run had installed it)")
+		}
+		for g in left.Out {
+			if skills.Get(lock, skills.GoneName(g)) == None { continue }
+			lock = skills.Forget(lock, g)
+			said = said.Append("Removed: " + skills.GoneName(g) + " (an interrupted run had begun to)")
+		}
+		if len(said) > 0 { try saveOrUndo(setup, lock) }
+		for line in said { io.Stderr.Eprintln(line) }
+	}
+	staging.Clear(setup.Dir)
+}
+
+// settleIfFree is settle for a command that only reads: it waits for nobody,
+// and goes on where the lock cannot be read or written.
+func settleIfFree(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Writes | staging.Ground | time.Clock | io.Stderr {
+	if !staging.Pending(setup.Dir) { return }
+	match staging.TryTake(setup.Dir) {
+	case Some[staging.Turn] as t:
+		scope.OnExit() { staging.Give(t.Value) }
+		settle(setup) catch {
+		case skills.Failed:
+		}
+	case None:
+	}
+}
+
+// saveOrUndo saves the lock, or takes back what this turn did to the folder.
+func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | staging.Ground {
+	saveOrFail(l) catch {
+	case skills.Failed as e:
+		skills.Undo(setup.Dir)
+		staging.Clear(setup.Dir)
+		return e
+	}
+}

@@ -17,6 +17,7 @@ import okraport/github
 import okraport/skillfile
 import okraport/skills
 import okraport/skillsh
+import okraport/staging
 import okraport/schedule
 import okraport/taskfile
 import os
@@ -35,6 +36,8 @@ func main() fails os.Exit needs Ambient {
 	let host = fs.NewHost()
 	// The repo index alone is replaced whatever its mode, as in the reference.
 	let saved = disk.New(host, host)
+	let ground = staging.NewHost()
+	let scheduler = NewLiveScheduler()
 	let home = process.Getenv("HOME")
 	let dir = cachefile.Dir(home)
 	// The reference fetches whatever URL a registry names, so the policy is
@@ -55,9 +58,10 @@ func main() fails os.Exit needs Ambient {
 	let tasks = taskfile.New(host, saved, filepath.Join([]string{homeText, ".okra", "schedule", "tasks"}))
 	let runner = exec.NewHost().InheritEnv(process.Environ())
 	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))
-	let folder = with context { fs.Files: host, fs.Writes: saved, exec.Runner: runner, http.Network: network } { checkout.New(dir, registryhttp.Direct()) }
-	let repos = with context { repo.Catalog: cachefile.New(host, host, dir), repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
-	with context { keys.Store: keyfile.New(host, saved, home), repo.Repos: repos, skills.Locks: skillfile.New(host, saved, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), tz.Zones: iana.New(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: host, fs.Writes: saved, exec.Runner: runner, http.Network: network, time.Clock: time.NewHost() } {
+	let folder = with context { fs.Files: host, fs.Writes: saved, exec.Runner: runner, http.Network: network, staging.Ground: ground, Scheduler: scheduler } { checkout.New(dir, registryhttp.Direct()) }
+	let catalog = with context { staging.Ground: ground, Scheduler: scheduler } { cachefile.New(host, host, dir) }
+	let repos = with context { repo.Catalog: catalog, repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
+	with context { keys.Store: keyfile.New(host, saved, home), repo.Repos: repos, skills.Locks: skillfile.New(host, saved, ground, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: scheduler, staging.Ground: ground, Random: rand.NewHost(), tz.Zones: iana.New(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: host, fs.Writes: saved, exec.Runner: runner, http.Network: network, time.Clock: time.NewHost() } {
 		let args = os.Process.Args()
 		try cli.Run(args, how.All(), kit, imagehttp.Direct())
 	}

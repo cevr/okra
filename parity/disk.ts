@@ -192,6 +192,11 @@ const cases: Case[] = [
       mode(join(skills, ".skill-lock.json"), 0o400);
       return ["skills", "add", source("one")];
     },
+    declared: {
+      why: "a skill the lock cannot note is taken out again",
+      holds: (left) =>
+        locks(left).join() === "old" && !("skills/one" in left) && "skills/old" in left,
+    },
   },
   {
     name: "add, an installed SKILL.md is unreadable",
@@ -255,6 +260,7 @@ const cases: Case[] = [
       mode(join(skills, ".skill-lock.json"), 0o400);
       return ["skills", "remove", "one"];
     },
+    declared: whole("skills/one", inLock),
   },
   {
     name: "remove, the folder is gone",
@@ -365,7 +371,7 @@ const cases: Case[] = [
       mode(join(cache, "o/old/sub"), 0o555);
       return ["repo", "clean", "--days", "30"];
     },
-    declared: freed([...others, ".cache/repo/.clean-1/0/sub/b"], 1),
+    declared: freed([...others, ".cache/repo/.okra-staging/0-1/0-o%2Fold/sub/b"], 1),
   },
   {
     name: "clean, a folder in a tree is closed",
@@ -374,7 +380,7 @@ const cases: Case[] = [
       mode(join(cache, "o/old/sub"), 0);
       return ["repo", "clean", "--days", "30"];
     },
-    declared: freed([...others, ".cache/repo/.clean-1/0/sub/b"], 1),
+    declared: freed([...others, ".cache/repo/.okra-staging/0-1/0-o%2Fold/sub/b"], 1),
   },
   {
     name: "clean, the index is read-only",
@@ -396,7 +402,7 @@ const cases: Case[] = [
       mode(join(cache, "o/old/sub"), 0o555);
       return ["repo", "clean", "--all", "--yes"];
     },
-    declared: freed([".cache/repo/o/old/sub/b"], 0),
+    declared: freed([".cache/repo/.okra-staging/0-1/1-o%2Fold/sub/b"], 0),
   },
   {
     name: "repo remove, a folder in the tree is read-only",

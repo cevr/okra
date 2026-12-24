@@ -1,6 +1,9 @@
+import crc32
 import filepath
 import fs
+import okraport/staging
 import okraport/tree
+import strconv
 import strings
 
 // What the skills folder holds, and the only ways it changes. The lock takes
@@ -97,6 +100,8 @@ func HashOf(p Placed) string { p.hash }
 
 func Was(g Gone) bool { g.was }
 
+func GoneName(g Gone) string { g.name }
+
 func FoundHash(f Found) string { f.hash }
 
 // Look reads name's folder; one that is not there has no files.
@@ -113,19 +118,110 @@ func Holds(f Found, files []File) Option[Placed] {
 
 // ---- changes
 
-// Place makes files the whole of dir/name. They are written to a hidden folder
-// beside it and moved in when all are there, so a run that fails or is killed
-// leaves the skill as it was, or gone, and never a part of one. What was
-// there before moves out first and is deleted last.
-func Place(dir string, name string, files []File) Placed fails DiskRefused needs fs.Files | fs.Writes {
+// Every change goes through a room of package staging, which the next run can
+// read. Its note says what the room is for, in the lock's own form, and is
+// written before anything moves. So whenever a run ends, what the disk holds
+// and what the note says together tell what happened, and Settle can finish it.
+
+// Place makes files the whole of dir/name. They are written in a room and
+// moved in when all are there, so a run that fails or is killed never leaves a
+// part of a skill. What was there before moves out first. The room stays until
+// the lock is saved: Undo takes the skill back out if it cannot be.
+func Place(dir string, name string, files []File, from Origin) Placed fails DiskRefused needs fs.Files | fs.Writes | staging.Ground {
 	let folder = filepath.Join([]string{dir, name})
+	let placed = Placed{name: name, hash: Hash(files)}
+	try folderAt(dir)
+	if try There(folder) {
+		tree.Check(folder) catch {
+		case tree.Kept as k:
+			return denied(k.Path)
+		}
+	}
+	let room = try roomFor(dir, name)
+	moveIn(folder, room, files, noteText(placing, placed, from)) catch {
+	case DiskRefused as e:
+		staging.Close(room)
+		return e
+	}
+	placed
+}
+
+func moveIn(folder string, room string, files []File, note string) fails DiskRefused needs fs.Files | fs.Writes {
+	try fill(incomingAt(room), files)
+	let before = here(folder)
+	try noted(room, note, before)
+	if before { let _ = try moved(folder, formerAt(room)) }
+	let _ = moved(incomingAt(room), folder) catch {
+	case DiskRefused as e:
+		putBack(folder, room)
+		return e
+	}
+}
+
+// fill writes files below the new folder at. They are not synced one by one, as
+// a write of std is and the original's are not: a room is worth nothing until
+// its note is there, and the lock, written last, is synced.
+func fill(at string, files []File) fails DiskRefused needs fs.Writes {
+	let mut folders = Map[string, bool]{}
+	let mut seen = Map[string, bool]{}
+	try folderAt(at)
+	folders[at] = true
+	for f in files {
+		let path = filepath.Join([]string{at, f.Path})
+		let parent = filepath.Dir(path)
+		if folders.Get(parent) == None {
+			try folderAt(parent)
+			folders[parent] = true
+		}
+		// The last file of a path counts. The disk may take two spellings for
+		// one path, by case or, outside ASCII, by Unicode form.
+		let folded = strings.ToLower(f.Path)
+		if seen.Get(folded) != None || !isASCII(folded) {
+			fs.Writes.Remove(path) catch {
+			case _:
+			}
+		}
+		seen[folded] = true
+		try added(path, f.Content)
+	}
+}
+
+func isASCII(text string) bool {
+	for i in 0..len(text) { if text[i] >= 128 { return false } }
+	true
+}
+
+// Clear takes name's folder out of the skills. One the host would not remove
+// whole stays whole, and is no Gone. As with Place, the room stays until the
+// lock is saved.
+func Clear(dir string, name string) Gone fails DiskRefused needs fs.Files | fs.Writes | staging.Ground {
+	let folder = filepath.Join([]string{dir, name})
+	if !(try There(folder)) { return Gone{name: name, was: false} }
 	tree.Check(folder) catch {
 	case tree.Kept as k:
 		return denied(k.Path)
 	}
-	try folderAt(filepath.Dir(folder))
-	try folderAt(dir)
-	let staging = fs.MkdirTemp(dir, ".okra-") catch {
+	let room = try roomFor(dir, name)
+	let gone = Gone{name: name, was: true}
+	takeOut(folder, room, noteText(removing, Placed{name: name, hash: ""}, Origin{Source: "", SkillPath: "", Ref: None})) catch {
+	case DiskRefused as e:
+		staging.Close(room)
+		return e
+	}
+	gone
+}
+
+func takeOut(folder string, room string, note string) fails DiskRefused needs fs.Files | fs.Writes {
+	try noted(room, note, true)
+	let _ = try moved(folder, formerAt(room))
+}
+
+func incomingAt(room string) string { filepath.Join([]string{room, "new"}) }
+
+func formerAt(room string) string { filepath.Join([]string{room, "old"}) }
+
+func roomFor(dir string, name string) string fails DiskRefused needs fs.Files | fs.Writes | staging.Ground {
+	staging.Room(dir, strconv.Itoa(int(crc32.Checksum(name)))) catch {
 	case fs.NotFound:
 		return gone(dir)
 	case fs.Denied:
@@ -133,55 +229,122 @@ func Place(dir string, name string, files []File) Placed fails DiskRefused needs
 	case fs.Failed as e:
 		return DiskRefused{Path: dir, Reason: e.Reason}
 	}
-	moveIn(folder, staging, files) catch {
-	case DiskRefused as e:
-		sweep(staging)
-		return e
-	}
-	sweep(staging)
-	Placed{name: name, hash: Hash(files)}
 }
 
-func moveIn(folder string, staging string, files []File) fails DiskRefused needs fs.Files | fs.Writes {
-	let whole = filepath.Join([]string{staging, "new"})
-	let before = filepath.Join([]string{staging, "old"})
-	try folderAt(whole)
-	for f in files {
-		let path = filepath.Join([]string{whole, f.Path})
-		try folderAt(filepath.Dir(path))
-		try written(path, f.Content)
+// here is whether path names anything, a link itself counted.
+func here(path string) bool needs fs.Files {
+	let _ = fs.Files.Lstat(path) catch {
+	case _:
+		return false
 	}
-	let there = try moved(folder, before)
-	let _ = moved(whole, folder) catch {
-	case DiskRefused as e:
-		if there {
-			let _ = moved(before, folder) catch {
-			case DiskRefused:
-				false
+	true
+}
+
+// putBack undoes what a room did to folder: what moved in goes back to the
+// room, and what moved out goes back to its place.
+func putBack(folder string, room string) needs fs.Files | fs.Writes {
+	if here(folder) && !here(incomingAt(room)) { tryMove(folder, incomingAt(room)) }
+	if !here(folder) { tryMove(formerAt(room), folder) }
+}
+
+func tryMove(from string, to string) needs fs.Writes {
+	let _ = moved(from, to) catch {
+	case DiskRefused:
+		false
+	}
+}
+
+// ---- notes
+
+let placing = "place"
+let removing = "remove"
+
+type note { Kind string, Name string, Hash string, From Origin }
+
+func noteText(kind string, p Placed, from Origin) string { kind + "\n" + Encode(put(EmptyLock(), p.name, Entry{Source: from.Source, SkillPath: from.SkillPath, Ref: from.Ref, Hash: Some[string]{Value: p.hash}, InstalledAt: "", UpdatedAt: ""})) }
+
+// noted writes the room's note. One that guards a skill already there is
+// synced, so that not even a power cut loses what moved out.
+func noted(room string, text string, guards bool) fails DiskRefused needs fs.Writes {
+	if guards {
+		try written(staging.Note(room), text)
+	} else {
+		try added(staging.Note(room), text)
+	}
+}
+
+func noteOf(room string) Option[note] needs fs.Files {
+	let text = fs.Files.ReadFile(staging.Note(room)) catch {
+	case _:
+		return None
+	}
+	let end = strings.Index(text, "\n")
+	if end < 0 { return None }
+	let l = Decode(text[end+1:]) catch {
+	case LockFailed:
+		return None
+	}
+	for n in Entries(l) {
+		let hash = match n.Entry.Hash {
+		case None:
+			""
+		case Some[string] as h:
+			h.Value
+		}
+		return Some[note]{Value: note{Kind: text[:end], Name: n.Name, Hash: hash, From: Origin{Source: n.Entry.Source, SkillPath: n.Entry.SkillPath, Ref: n.Entry.Ref}}}
+	}
+	None
+}
+
+// Settled is what the rooms of an ended run say about the skills folder.
+type Settled {
+	// In moved into its place, and the lock may not know it.
+	In []Landing,
+	// Out moved out of its place, and the lock may still have it.
+	Out []Gone,
+	// Back is the skills Settle put back: they had moved out, and what was to
+	// take their place had not moved in.
+	Back []string,
+}
+
+// Landing is a placed skill with where it came from.
+type Landing { Skill Placed, From Origin }
+
+// Settle reads the rooms of dir. What had moved in counts as installed, what
+// had not is as if it was never asked for. It closes no room: the lock comes
+// first, and doing all this twice is the same as once.
+func Settle(dir string) Settled needs fs.Files | fs.Writes | staging.Ground {
+	let mut landed = []Landing{}
+	let mut out = []Gone{}
+	let mut back = []string{}
+	for room in staging.Rooms(dir) {
+		match noteOf(room) {
+		case None:
+		case Some[note] as s:
+			let n = s.Value
+			let folder = filepath.Join([]string{dir, n.Name})
+			if n.Kind == removing {
+				if !here(folder) { out = out.Append(Gone{name: n.Name, was: true}) }
+			} else if !here(incomingAt(room)) {
+				if here(folder) { landed = landed.Append(Landing{Skill: Placed{name: n.Name, hash: n.Hash}, From: n.From}) }
+			} else if !here(folder) && here(formerAt(room)) {
+				putBack(folder, room)
+				if here(folder) { back = back.Append(n.Name) }
 			}
 		}
-		return e
 	}
+	Settled{In: landed, Out: out, Back: back}
 }
 
-// sweep removes the staging folder. What the host keeps of it is hidden, and
-// the skill itself is right by then.
-func sweep(staging string) needs fs.Files | fs.Writes {
-	tree.Remove(staging) catch {
-	case tree.Kept:
+// Undo takes back what the rooms of dir did, for a lock that cannot be saved.
+func Undo(dir string) needs fs.Files | fs.Writes | staging.Ground {
+	for room in staging.Rooms(dir) {
+		match noteOf(room) {
+		case None:
+		case Some[note] as n:
+			putBack(filepath.Join([]string{dir, n.Value.Name}), room)
+		}
 	}
-}
-
-// Clear removes name's folder. One the host keeps stays whole where a folder in
-// it may not be changed, and is no Gone either way.
-func Clear(dir string, name string) Gone fails DiskRefused needs fs.Files | fs.Writes {
-	let folder = filepath.Join([]string{dir, name})
-	if !(try There(folder)) { return Gone{name: name, was: false} }
-	tree.RemoveWhole(folder) catch {
-	case tree.Kept as k:
-		return denied(k.Path)
-	}
-	Gone{name: name, was: true}
 }
 
 func folderAt(path string) fails DiskRefused needs fs.Writes {
@@ -195,6 +358,18 @@ func folderAt(path string) fails DiskRefused needs fs.Writes {
 
 func written(path string, text string) fails DiskRefused needs fs.Writes {
 	fs.Writes.WriteFile(path, text) catch {
+	case fs.NotFound:
+		return gone(path)
+	case fs.Denied:
+		return denied(path)
+	case fs.Failed as e:
+		return DiskRefused{Path: path, Reason: e.Reason}
+	}
+}
+
+// added writes a file that is not there yet.
+func added(path string, text string) fails DiskRefused needs fs.Writes {
+	fs.Writes.AppendFile(path, text) catch {
 	case fs.NotFound:
 		return gone(path)
 	case fs.Denied:
@@ -233,6 +408,16 @@ func Record(l Lock, p Placed, from Origin, now string) Lock {
 		e.Value.InstalledAt
 	}
 	put(l, p.name, Entry{Source: from.Source, SkillPath: from.SkillPath, Ref: from.Ref, Hash: Some[string]{Value: p.hash}, InstalledAt: since, UpdatedAt: now})
+}
+
+// Records is whether the lock has a landed skill as it is.
+func Records(l Lock, i Landing) bool {
+	match Get(l, i.Skill.name) {
+	case None:
+		false
+	case Some[Entry] as e:
+		e.Value.Hash == Some[string]{Value: i.Skill.hash} && e.Value.Source == i.From.Source && e.Value.SkillPath == i.From.SkillPath && e.Value.Ref == i.From.Ref
+	}
 }
 
 // Forget drops a removed skill.

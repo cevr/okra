@@ -58,12 +58,21 @@ packed tarball and runs it.
   reproduced. A response over 512 MiB fails (the reference has no bound).
 - A refused metadata write, or a tree the host will not remove, is ignored
   silently; the reference logs an Effect warning line.
-- Where a folder in a cached tree may not be changed, the reference stops at it
-  and leaves whatever its walk had not reached; the port goes on and frees the
-  rest, since freeing space is what clean is for. `repo clean` first moves the
-  checkouts out of their places into a hidden `.clean-N` folder of the cache and
-  writes the index once, so what the host keeps is left there, where it does not
-  stop a new fetch. The next clean tries it again. Guard: `parity/disk.ts`.
+- `repo clean` first moves the checkouts out of their places into okra's staging
+  folder of the cache (below), writes the index once and then deletes them. A
+  clean that is stopped at any moment is finished by the next one, whatever its
+  flags, and named by a `--dry-run`. Where a folder in a cached tree may not be
+  changed, the reference stops at it and leaves whatever its walk had not
+  reached; the port frees the rest, and what the host keeps stays in staging,
+  where it does not stop a new fetch and every later clean tries it again.
+  Guards: `parity/disk.ts`, `parity/interrupted.ts`.
+- Clean deletes only checkouts the index names, inside the cache folder. The
+  reference's `--all` deletes the whole folder, and its `--days` whatever path an
+  entry has, even outside the cache or the cache itself. What the port leaves it
+  names: `Left alone: PATH (okra's index does not name it)`. So a checkout that
+  a killed fetch left with no entry is named by `clean --all`, not deleted.
+  Empty package folders under `npm`, `pypi` and `crates` are removed by `--all`,
+  whoever made them; an empty GitHub owner folder stays, unnamed.
 - A read-only index is replaced by both; the port keeps its mode.
 - `sizeBytes` that is not an integer, a lastAccessedAt that is not ISO text,
   npm versions or dist-tags named like Object.prototype members, and a NaN date
@@ -78,8 +87,17 @@ packed tarball and runs it.
 
 ## Files okra keeps: declared differences
 
-- Keys, tasks, locks and settings are written to a temporary file that is then
-  renamed over the old one (std `fs.Writes`); the reference writes in place. So a
+- Unfinished work is in one folder, `.okra-staging`, of the skills folder or the
+  cache, and only while there is some. okra knows it as its own by a link beside
+  it, `.okra-staging.mark`, whose text says so; the link is made first and
+  removed last, each in one host call, so the folder never stands without it.
+  Inside, okra removes only the rooms it numbers. Anything else named `.okra-*`
+  or `.clean-*` is not okra's: it stays, is named in a warning, and okra takes
+  the next free name (`.okra-staging-2`). Guards: the law in `ergo/staging`,
+  `parity/interrupted.ts`.
+- Keys, tasks and settings are written to a temporary file beside the old one and
+  renamed over it (std `fs.Writes`), the skills lock and the repo index to one in
+  staging; the reference writes in place. So a
   killed `keys set` never leaves half a keys file, which the reference can, but it
   can leave the temporary file, mode 0600, in `~/.okra`. And a file that may be
   written in a folder that may not is refused by the port only. A read-only file is
@@ -107,12 +125,23 @@ packed tarball and runs it.
   `[DISK] PATH: reason`. The reference dies on the first refusal, before it
   writes the lock file, so a skill it had installed beside the refused one is on
   the disk and in no lock; the port finishes the others and notes them.
-- An install is written to a hidden folder (`.okra-N`) of the skills folder and
-  moved into place whole. Interrupted, the reference can leave a part of a skill,
-  the port only that hidden folder. An update moves the old skill into it first,
-  so a kill between the two renames leaves the old one there and none in its place.
-- A skill with a folder the host will not change is kept whole by `skills
-  remove` and `skills update`; the reference deletes the part of it that its walk
+- An install is written to okra's staging folder and moved into place whole; an
+  update or removal first moves the old skill there. A note beside it says what
+  is under way. Ctrl-C, TERM and HUP settle that work before okra ends; after a
+  kill the next `add`, `update`, `remove` or `list` does, before it works:
+  a skill that had moved in and is not in the lock is noted there from the note
+  (`Noted in the lock: NAME ...`), one that had moved out for an update that did
+  not move in is put back, a removal that had begun is finished, the rest is
+  deleted. The rule covers okra's own work only: a skill folder that nobody's
+  note names stays unmanaged, as in the reference, whose killed `add` leaves
+  such folders and partial skills. Guard: `parity/interrupted.ts`.
+- When the lock file cannot be written, the install or removal is taken back, so
+  the folder and the lock agree; the reference leaves them apart.
+- One okra at a time changes the skills folder (a kernel lock on the folder,
+  which ends with its process); a second says it waits. The reference lets two
+  overwrite each other's lock.
+- A skill with a folder, or on macOS an immutable file, that the host will not
+  change is kept whole by `skills remove` and `skills update`; the reference deletes the part of it that its walk
   reaches first. Guard for these: `parity/disk.ts`.
 - Two concurrent installs of one skill name race in the reference; the corpus
   does not hold such a pair.

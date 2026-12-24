@@ -8,8 +8,9 @@ type Writes { files fs.Files, writes fs.Writes } implements fs.Writes
 
 func New(files fs.Files, writes fs.Writes) Writes { Writes{files: files, writes: writes} }
 
-func mayReplace(d Writes, path string) fails fs.Denied {
-	let info = d.files.Stat(path) catch {
+// MayReplace fails for a file its owner may not write.
+func MayReplace(files fs.Files, path string) fails fs.Denied {
+	let info = files.Stat(path) catch {
 	case _:
 		return
 	}
@@ -17,12 +18,12 @@ func mayReplace(d Writes, path string) fails fs.Denied {
 }
 
 func WriteFile(d Writes, path string, text string) fails fs.NotFound | fs.Denied | fs.Failed {
-	try mayReplace(d, path)
+	try MayReplace(d.files, path)
 	try d.writes.WriteFile(path, text)
 }
 
 func WriteFileMode(d Writes, path string, text string, mode fs.Mode) fails fs.NotFound | fs.Denied | fs.Failed {
-	try mayReplace(d, path)
+	try MayReplace(d.files, path)
 	try d.writes.WriteFileMode(path, text, mode)
 }
 

@@ -28,6 +28,10 @@ func Tell(n Narrator, note repo.Note) {
 		"Updating " + repo.Text(r.Spec) + "..."
 	case repo.RefreshFailed:
 		"Update failed, repo may be up to date: @cvr/okra/repo/RepoError"
+	case repo.Unfinished as u:
+		(if u.DryRun { "Would remove: " } else { "Removed: " }) + u.Path + " (an interrupted clean had begun to)"
+	case repo.LeftAlone as l:
+		"Left alone: " + l.Path + " (okra's index does not name it)"
 	})
 }
 
