@@ -64,6 +64,13 @@ export async function advance(world: string, path: string) {
   sh("git", ["push", "-q", join(world, "remotes", path), "main"], work);
 }
 
+// The entries' order, times and owners never come from the host. macOS's
+// bsdtar has no --sort or --mtime; a check reads what the program unpacks,
+// not the archive's bytes, so there the owner is all that is fixed.
+const ownerless = spawnSync("tar", ["--version"], { encoding: "utf8" }).stdout.includes("GNU")
+  ? ["--sort=name", "--mtime=@0", "--owner=0", "--group=0", "--numeric-owner"]
+  : ["--uid=0", "--gid=0", "--numeric-owner", "--no-mac-metadata", "--no-xattrs"];
+
 async function tarball(world: string, name: string, files: Record<string, string>) {
   const dir = join(world, "tar", name);
   for (const [file, text] of Object.entries(files)) {
@@ -71,22 +78,7 @@ async function tarball(world: string, name: string, files: Record<string, string
     await writeFile(join(dir, "package", file), text);
   }
   const out = join(world, "tar", `${name}.tgz`);
-  sh(
-    "tar",
-    [
-      "--sort=name",
-      "--mtime=@0",
-      "--owner=0",
-      "--group=0",
-      "--numeric-owner",
-      "-czf",
-      out,
-      "-C",
-      dir,
-      "package",
-    ],
-    world,
-  );
+  sh("tar", [...ownerless, "-czf", out, "-C", dir, "package"], world);
   return readFile(out);
 }
 

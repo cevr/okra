@@ -16,6 +16,7 @@ import {
 import { join, resolve as resolvePath } from "node:path";
 import { advance, build } from "./repo-world";
 import { frozen } from "./frozen";
+import { command } from "./reference";
 
 const root = resolvePath(import.meta.dir, "..");
 const scratch = process.env.OKRA_PARITY_SCRATCH ?? "/tmp/opencode/linear-port";
@@ -25,6 +26,10 @@ const arg = (name: string) =>
 const candidate = arg("binary") ?? join(root, "bin/okra-ergo-parity");
 const seed = Number(arg("seed") ?? 42);
 const only = arg("case");
+// --reference=DIR runs the TypeScript CLI (bun parity/reference.ts DIR) beside
+// the port instead of reading its records. The records were made on Linux: git
+// writes another .git/config on macOS, and the cache's sizes count its bytes.
+const reference = arg("reference");
 // A fetched clone's .git/FETCH_HEAD names the remote by its path, and the
 // clone's size (the --json size, metadata, the "Size:" line) counts those
 // bytes. The records were made with the world at a 38-byte path
@@ -352,8 +357,8 @@ async function snapshot(dir: string) {
 }
 
 type Result = Awaited<ReturnType<typeof execute>>;
-async function execute(program: string, args: string[], cwd: string) {
-  const child = spawn(program, args, {
+async function execute(program: string[], args: string[], cwd: string) {
+  const child = spawn(program[0]!, [...program.slice(1), ...args], {
     cwd,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
@@ -418,16 +423,21 @@ async function execute(program: string, args: string[], cwd: string) {
   return { out: normalize(out), err: normalize(err), code, tree: await snapshot(cwd) };
 }
 
-const records = frozen("repo", seed, Boolean(only));
+const records = reference ? undefined : frozen("repo", seed, Boolean(only));
+const oracle = command(reference ?? "");
 let compared = 0;
 try {
   for (const session of sessions.filter((s) => !only || s.name === only)) {
     const dir = await mkdtemp(join(scratch, `repo-${session.name}-`));
     if (session.setup) await session.setup(dir);
+    const beside = await mkdtemp(join(scratch, `repo-reference-${session.name}-`));
+    if (reference && session.setup) await session.setup(beside);
     for (const [index, current] of session.steps.entries()) {
       if (current.before) await current.before();
-      const want = records.get<Result>(`${session.name}#${index}`);
-      const got = await execute(candidate, current.args, dir);
+      const want = records
+        ? records.get<Result>(`${session.name}#${index}`)
+        : await execute(oracle, current.args, beside);
+      const got = await execute([candidate], current.args, dir);
       // A usage error (the reference names it under ERRORS) has std flag's layout.
       if (current.usage || want.err.startsWith("\nERRORS\n")) {
         if (
@@ -478,5 +488,7 @@ try {
   await unlink(worldLink);
 }
 if (!compared) throw new Error("No cases selected");
-records.done();
-console.log(`REPO PARITY EXIT: 0 (${compared} process pairs, seed ${seed})`);
+records?.done();
+console.log(
+  `REPO PARITY EXIT: 0 (${compared} process pairs, seed ${seed}, ${reference ? "live reference" : "records"})`,
+);

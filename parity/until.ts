@@ -22,7 +22,7 @@
 // replay is `bun parity/until.ts --seed=<seed> --only=<n>`.
 import { spawn, spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { readFileSync, readlinkSync } from "node:fs";
+import { readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { frozen } from "./frozen";
 
@@ -47,7 +47,17 @@ function hostZone() {
   }
   return readFileSync("/etc/timezone", "utf8").trim();
 }
-const host = hostZone();
+// Two names of one zone share their records: America/Montreal is another name
+// of America/Toronto, and the host's zone files hold the same bytes for both.
+function recorded(zone: string) {
+  const rules = (name: string) => readFileSync(join("/usr/share/zoneinfo", name));
+  const names = readdirSync(join(import.meta.dir, "frozen"))
+    .filter((file) => file.startsWith(`until-${seed}-`))
+    .map((file) => file.slice(`until-${seed}-`.length, -".json".length).replace("_", "/"));
+  if (names.includes(zone)) return zone;
+  return names.find((name) => rules(name).equals(rules(zone))) ?? zone;
+}
+const host = recorded(hostZone());
 const records = frozen("until", `${seed}-${host.replaceAll("/", "_")}`, only !== undefined);
 
 type Kind = "es" | "go" | "near";
