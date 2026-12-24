@@ -122,7 +122,21 @@ bytes() { find "$@" -type f -exec stat -f %z {} + | awk '{ s += $1 } END { print
 before=$(sysctl -n vm.loadavg | tr -d '{}' | xargs)
 compare "--help" --help
 compare "repo list --json" "${list[@]}"
-compare "skills add DIR..." "${add[@]}"
+compare "skills add DIR..., 50 skills of 1 file" "${add[@]}"
+# filled DIR N : gives the skill at DIR N files, the added ones of 2 KB.
+filled() {
+  local dir=$1 count=$2 k
+  for ((k = 1; k < count; k++)); do
+    mkdir -p "$dir/part-$((k % 7))"
+    printf 'file %s\n%2000s' "$k" "" > "$dir/part-$((k % 7))/f$k.txt"
+  done
+}
+for count in 3 10; do
+  for folder in "${sources[@]}"; do filled "$folder" "$count"; done
+  compare "skills add DIR..., 50 skills of $count files" "${add[@]}"
+done
+filled "${sources[0]}" 456
+compare "skills add DIR, one skill of 456 files" skills add "${sources[0]}"
 home=$work/clean-home
 prepare=stale_cache
 compare "repo clean --days 30" repo clean --days 30
@@ -148,9 +162,9 @@ extra() { [ -z "$native" ] || printf ' %s |' "$1"; }
   echo "\`okra\` in a command is the column's program."
   echo
   echo "Medians of $runs runs after one that warms the caches, the programs taking turns."
-  echo "\`repo list\` reads an index of 2,000 packages; \`skills add\` installs 50 local skills;"
+  echo "\`repo list\` reads an index of 2,000 packages; \`skills add\` installs local skills;"
   echo "\`repo clean --days 30\` has 600 cached repositories of two files and deletes 300."
-  echo "The output of those three is compared with the original's, byte for byte; \`--help\` is not, its layout differs."
+  echo "Their output is compared with the original's, byte for byte; \`--help\` is not, its layout differs."
   echo
   echo "Host: $(uname -sm), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores."
   echo "Load average (1, 5, 15 min) before $before, after $after."

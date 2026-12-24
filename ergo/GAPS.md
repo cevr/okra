@@ -45,16 +45,9 @@ Toolchain: origin/main a866168bdf (every entry checked on it unless it says othe
 9. **A test cannot declare a capability row.** `test T needs TestAmbient {` is `error S001: expected "{", found "needs"`, while the call inside says `S102: this call requires TestAmbient, which is not in the capability row of test T`: the advice names a thing with no syntax. Workaround: an operation type with one law on a context (`tree/tree.ergo`).
 
 10. **The native image builds, then crashes or spins on darwin/arm64. The cause is known.** `cmd/okra/main.ergo`. okra's image from a866168bdf passes the keys, how and help suites and fails the other six (repo, skills, image, counsel, schedule, until): SIGSEGV or a spin at full CPU. At 5b4af7e2ab, built from okra's newer source, fewer commands get through: `--help` ends well in 5 of 5 runs, but `image --help`, `repo list` and `skills add` spin and `repo clean` is SIGSEGV, so the help, skills and until suites, the three tried there, all fail. The Go route passes them all, and the two programs below pass on linux/amd64 (the Ergo team's run).
-    Smallest programs: `cmd/crash-std/main.ergo` (89 lines, std only) and `cmd/crash/main.ergo`, with okra's packages. How they fail depends on PATH, which they search: probably because its length moves the point where the step grant runs out (inferred).
-    Built with ergo-self 5b4af7e2ab on darwin/arm64, run with no arguments and only HOME and PATH set, stopped after 8 s (a "hang" is a spin at full CPU):
-
-    | PATH                                       | crash-std         | crash             |
-    | ------------------------------------------ | ----------------- | ----------------- |
-    | `/bin`                                     | hang, 20 of 20    | SIGSEGV, 20 of 20 |
-    | `/usr/bin:/bin`                            | hang, 20 of 20    | hang, 20 of 20    |
-    | 28 folders, 998 bytes, most of them absent | SIGSEGV, 20 of 20 | SIGSEGV, 20 of 20 |
-
-    So "20 of 20" holds for one PATH at a time, not for the program. Another setup, at a866168bdf, had `crash` end cleanly in 10 of 10 under `/usr/bin:/bin` and hang in 10 of 10 under `/bin`.
+    Smallest programs: `cmd/crash-std/main.ergo` (89 lines, std only) and `cmd/crash/main.ergo`, with okra's packages. Built with ergo-self 5b4af7e2ab on darwin/arm64, run with no arguments and only HOME and PATH set, stopped after 8 s.
+    What always held: `crash-std` hangs (a spin at full CPU) with a short PATH, `/bin` or `/usr/bin:/bin`: 20 of 20 for each in one setup, 10 of 10 for each in another with a different HOME.
+    Everything else varies with the environment, so no table of outcomes by PATH is given. In one setup the same outcome repeats 10 or 20 times, and in another HOME it is a different one: `crash` under `/usr/bin:/bin` hung in 20 of 20 in the first and ended with exit 0 in 10 of 10 in the second, and with a PATH of about 1,000 bytes `crash-std` was SIGSEGV in 20 of 20 and then exit 0 in 10 of 10. So a clean run of either program proves nothing. Probably the length of the environment moves the point where the step grant runs out (inferred).
     Cause, found by the Ergo team and confirmed here in lldb: when a fiber's step grant runs out, a routine's prologue does `bl` to the steps trap before it has saved x30. It then saves the trap's return address as its own, and its `ret` goes back to its own prologue.
 
 11. **No TLS on the native route** (said by the Ergo team, not tried here). okra's repo, skills search, image and model lookups need HTTPS, so gap 10's fix alone does not make the native image shippable.
