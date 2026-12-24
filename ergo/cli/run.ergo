@@ -124,15 +124,14 @@ func Run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Se
 		return os.Exit{Code: 1, Message: "[" + e.Code + "] " + e.Message}
 	case skills.Failed as e:
 		return os.Exit{Code: 1, Message: "[" + e.Code + "] " + e.Message}
+	case skills.DiskRefused as e:
+		return os.Exit{Code: 1, Message: "[DISK] " + e.Path + ": " + e.Reason}
 	case prompt.NotInteractive:
-		// Declared difference: the reference draws its prompt and ends as
-		// an interrupt (130) when standard input is not a terminal.
-		return os.Exit{Code: 1, Message: "[NOT_INTERACTIVE] choosing skills needs a terminal on standard input; name one skill (owner/repo@skill)"}
+		// The reference draws its prompt and, with no terminal to answer it,
+		// ends as an interrupt; the line is this port's own.
+		return os.Exit{Code: 130, Message: "[NOT_INTERACTIVE] choosing skills needs a terminal on standard input; name one skill (owner/repo@skill)"}
 	case prompt.Cancelled:
-		// Declared difference: the reference ends a cancelled prompt as an
-		// interrupt (130); os.Code stops at 125 (126 and up are the shell's),
-		// so a cancel is a failure with status 1.
-		return os.Exit{Code: 1, Message: "[CANCELLED] no skills chosen"}
+		return os.Exit{Code: 130, Message: "[CANCELLED] no skills chosen"}
 	case io.ReadFailed as e:
 		return os.Exit{Code: 1, Message: "[INPUT] " + e.Reason}
 	case os.Exit as e:
@@ -149,7 +148,7 @@ func Run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Se
 		return os.Exit{Code: 1, Message: "[NOT_FOUND] Unknown topic '" + e.Name + "'. Available topics: " + strings.Join(e.Known, ", ")}
 	}
 }
-func run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit | keys.InvalidInput | keys.NotFound | keys.StoreFailed | keys.InvalidEnvProvider | how.NotFound | RepoError | skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | image.Failed | counsel.Failed | schedule.Failed | BadFileFlag needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
+func run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit | keys.InvalidInput | keys.NotFound | keys.StoreFailed | keys.InvalidEnvProvider | how.NotFound | RepoError | skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | image.Failed | counsel.Failed | schedule.Failed | BadFileFlag needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
 	let r = root()
 	let line = asked(r, args) catch {
 	case argv.Refused as e:

@@ -20,7 +20,9 @@ func LockError() Failed { Failed{Code: "LOCK_FILE", Message: lockMessage} }
 func Raise(f Failed) fails Failed { return f }
 
 // Outcome is what an update did, or would do, to one skill.
-type Outcome = Unchanged{Hash string} | Changed{Moved Option[string], Hash string, NoBaseline bool} | Modified{} | NotUpdated{Reason string}
+// Installed is None in a dry run, which puts nothing on the disk. Refused is a
+// skill whose folder the host would not read or change.
+type Outcome = Unchanged{Installed Placed} | Changed{Moved Option[string], Installed Option[Placed], NoBaseline bool} | Modified{} | NotUpdated{Reason string} | Refused{By DiskRefused}
 
 // Result is one skill's outcome.
 type Result { Name string, Entry Entry, Outcome Outcome }
@@ -42,6 +44,8 @@ func BuildReport(results []Result, dryRun bool) Report {
 		match r.Outcome {
 		case NotUpdated as n:
 			failed = failed.Append(Problem{Name: r.Name, Source: r.Entry.Source, Reason: n.Reason})
+		case Refused as x:
+			failed = failed.Append(Problem{Name: r.Name, Source: r.Entry.Source, Reason: x.By.Path + ": " + x.By.Reason})
 		case Unchanged:
 			unchanged = unchanged + 1
 		case Modified:
@@ -77,7 +81,7 @@ func ReportJSON(r Report) string {
 // Status is the progress word of an outcome.
 func Status(o Outcome, dryRun bool) string {
 	match o {
-	case NotUpdated:
+	case NotUpdated, Refused:
 		"failed"
 	case Unchanged:
 		"unchanged"

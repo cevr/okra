@@ -477,11 +477,11 @@ try {
       }
       // Declared difference: where add opens its multi-select and standard
       // input is not a terminal, the reference draws the prompt on stdout
-      // and ends as an interrupt (130); the port fails before anything is
-      // written, with one line and status 1.
+      // and ends as an interrupt (130); the port ends with the same status
+      // before anything is written, with one line of its own.
       if (want.code === 130) {
         if (
-          got.code !== 1 ||
+          got.code !== 130 ||
           got.out !== "" ||
           got.err !== want.err + notInteractive ||
           JSON.stringify(got.tree) !== JSON.stringify(want.tree)

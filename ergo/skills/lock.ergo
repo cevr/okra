@@ -43,8 +43,8 @@ func Get(l Lock, name string) Option[Entry] {
 // every object inherits.
 func Has(l Lock, name string) bool { Get(l, name) != None || Inherited(name) }
 
-// Put sets name's entry; a name already there keeps its place.
-func Put(l Lock, name string, e Entry) Lock {
+// put sets name's entry; a name already there keeps its place.
+func put(l Lock, name string, e Entry) Lock {
 	let mut out = []Named{}
 	let mut placed = false
 	for n in l.entries {
@@ -59,7 +59,7 @@ func Put(l Lock, name string, e Entry) Lock {
 	Lock{entries: out}
 }
 
-func Without(l Lock, name string) Lock {
+func without(l Lock, name string) Lock {
 	let mut out = []Named{}
 	for n in l.entries { if n.Name != name { out = out.Append(n) } }
 	Lock{entries: out}
@@ -79,7 +79,7 @@ func Generated(names []string, sources []string, refs []string) Lock {
 		let name = unicode(raw)
 		let source = if i < len(sources) { unicode(sources[i]) } else { "" }
 		let ref = if i < len(refs) { Some[string]{Value: unicode(refs[i])} } else { None }
-		l = Put(l, name, Entry{Source: source, SkillPath: source + "/SKILL.md", Ref: ref, Hash: ref, InstalledAt: name, UpdatedAt: source})
+		l = put(l, name, Entry{Source: source, SkillPath: source + "/SKILL.md", Ref: ref, Hash: ref, InstalledAt: name, UpdatedAt: source})
 	}
 	Ordered(l)
 }
@@ -177,7 +177,7 @@ func decodeLock(text string) Lock fails jsview.Invalid {
 	let skills = try jsview.Required(v, "skills")
 	let mut l = EmptyLock()
 	for name in try jsview.Keys(skills) {
-		l = Put(l, name, try decodeEntry(try jsview.Required(skills, name)))
+		l = put(l, name, try decodeEntry(try jsview.Required(skills, name)))
 	}
 	Ordered(l)
 }

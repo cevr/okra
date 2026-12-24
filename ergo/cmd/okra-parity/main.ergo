@@ -5,6 +5,7 @@ import http
 import io
 import okraport/cachefile
 import okraport/checkout
+import okraport/disk
 import okraport/cli
 import okraport/how
 import okraport/keyfile
@@ -51,7 +52,9 @@ func loopback(value Option[string]) string fails os.Exit {
 // entry reads no such variable.
 func main() fails os.Exit needs Ambient {
 	let process = os.NewHost()
-	let disk = fs.NewHost()
+	let host = fs.NewHost()
+	// The repo index alone is replaced whatever its mode, as in the reference.
+	let saved = disk.New(host, host)
 	let home = process.Getenv("HOME")
 	let dir = cachefile.Dir(home)
 	let origin = try loopback(process.Getenv("OKRA_PARITY_ORIGIN"))
@@ -80,12 +83,12 @@ func main() fails os.Exit needs Ambient {
 		github.Rewrite{From: "https://raw.githubusercontent.com/", To: origin + "/raw/"},
 	}, process.Getenv("GITHUB_TOKEN"))
 	let kit = cli.SkillsSetup{Dir: skillfile.Dir(process.Getenv("SKILLS_DIR"), home), Home: homeText, Hub: hub, Search: []skillsh.Rewrite{skillsh.Rewrite{From: "https://skills.sh/", To: origin + "/search/"}}}
-	let tasks = taskfile.New(disk, disk, filepath.Join([]string{homeText, ".okra", "schedule", "tasks"}))
+	let tasks = taskfile.New(host, saved, filepath.Join([]string{homeText, ".okra", "schedule", "tasks"}))
 	let runner = exec.NewHost().InheritEnv(process.Environ())
 	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))
-	let folder = with context { fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } { checkout.New(dir, transport) }
-	let repos = with context { repo.Catalog: cachefile.New(disk, disk, dir), repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
-	with context { keys.Store: keyfile.New(disk, disk, home), repo.Repos: repos, skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), tz.Zones: iana.New(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } {
+	let folder = with context { fs.Files: host, fs.Writes: saved, exec.Runner: runner, http.Network: network } { checkout.New(dir, transport) }
+	let repos = with context { repo.Catalog: cachefile.New(host, host, dir), repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
+	with context { keys.Store: keyfile.New(host, saved, home), repo.Repos: repos, skills.Locks: skillfile.New(host, saved, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), tz.Zones: iana.New(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: host, fs.Writes: saved, exec.Runner: runner, http.Network: network } {
 		// OKRA_PARITY_NOW (Unix milliseconds, whole seconds) freezes the
 		// clock, as the schedule reference's Date.now is frozen.
 		match try frozen(process.Getenv("OKRA_PARITY_NOW")) {

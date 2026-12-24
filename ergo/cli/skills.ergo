@@ -24,7 +24,7 @@ type SkillsCommand = ListSkills{} | SearchSkills{Query string} | AddSkills{Sourc
 type SkillsSetup { Dir string, Home string, Hub github.Hub, Search []skillsh.Rewrite }
 
 // RunSkills runs one skills command.
-func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal {
+func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal {
 	match c {
 	case ListSkills:
 		try listSkills(setup)
@@ -55,30 +55,15 @@ func saveOrFail(l skills.Lock) fails skills.Failed needs skills.Locks {
 
 func isoNow() string needs time.Clock { repo.Iso(time.Clock.Now()) }
 
-func readText(path string) Option[string] needs fs.Files {
-	let text = fs.Files.ReadFile(path) catch {
-	case _:
-		return None
-	}
-	Some[string]{Value: strings.ToValidUTF8(text, "\uFFFD")}
-}
-
-func frontmatterOf(path string) Option[skills.Frontmatter] needs fs.Files {
-	match readText(path) {
-	case None:
-		None
-	case Some[string] as t:
-		skills.ParseFrontmatter(t.Value)
-	}
-}
+func frontmatterOf(path string) Option[skills.Frontmatter] fails skills.DiskRefused needs fs.Files { skills.ParseFrontmatter(strings.ToValidUTF8(try skills.Content(path), "\uFFFD")) }
 
 // ---- list
 
 func wrap(code string, s string, color bool) string { if color { "\x1b[" + code + "m" + s + "\x1b[0m" } else { s } }
 
-func listSkills(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files | os.Process | io.Stdout {
+func listSkills(setup SkillsSetup) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | io.Stdout {
 	let color = io.Stdout.IsTerminal() && os.Process.Getenv("NO_COLOR") == None
-	let found = skillfile.List(setup.Dir)
+	let found = try skillfile.List(setup.Dir)
 	let lock = try lockOrFail()
 	let mut managed = []skillfile.Installed{}
 	for s in found { if skills.Has(lock, s.Folder) { managed = managed.Append(s) } }
@@ -137,12 +122,12 @@ func isDir(path string) bool needs fs.Files {
 // when it holds SKILL.md, else the first of skills/, skill/ and the folder
 // whose child folders hold one. Declared difference: children are read in
 // name order, where the reference reads directory order.
-func localCandidates(setup SkillsSetup, input string) []localCandidate fails skills.Failed needs fs.Files | os.Process {
+func localCandidates(setup SkillsSetup, input string) []localCandidate fails skills.Failed | skills.DiskRefused needs fs.Files | os.Process {
 	let abs = skills.Resolve(workdir.Cwd(), skills.ExpandHome(input, setup.Home))
-	if !skillfile.Exists(abs) { return skills.NoSkills("Path not found: " + abs) }
+	if !(try skills.There(abs)) { return skills.NoSkills("Path not found: " + abs) }
 	let root = abs + "/SKILL.md"
-	if skillfile.Exists(root) {
-		let name = match frontmatterOf(root) {
+	if try skills.There(root) {
+		let name = match try frontmatterOf(root) {
 		case None:
 			skills.Basename(abs)
 		case Some[skills.Frontmatter] as fm:
@@ -152,19 +137,16 @@ func localCandidates(setup SkillsSetup, input string) []localCandidate fails ski
 	}
 	for prefix in []string{"skills", "skill", "."} {
 		let dir = if prefix == "." { abs } else { skills.Join([]string{abs, prefix}) }
-		if !skillfile.Exists(dir) { continue }
-		let entries = fs.Files.ReadDir(dir) catch {
-		case _:
-			continue
-		}
+		if !(try skills.There(dir)) { continue }
+		let entries = try skills.Children(dir)
 		let mut found = []localCandidate{}
 		for entry in entries {
 			if strings.HasPrefix(entry, ".") { continue }
 			let path = skills.Join([]string{dir, entry})
 			if !isDir(path) { continue }
 			let md = skills.Join([]string{path, "SKILL.md"})
-			if !skillfile.Exists(md) { continue }
-			let name = match frontmatterOf(md) {
+			if !(try skills.There(md)) { continue }
+			let name = match try frontmatterOf(md) {
 			case None:
 				entry
 			case Some[skills.Frontmatter] as fm:
@@ -179,23 +161,19 @@ func localCandidates(setup SkillsSetup, input string) []localCandidate fails ski
 
 // ---- remove
 
-func removeByName(setup SkillsSetup, name string) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr {
-	let folder = skills.Join([]string{setup.Dir, name})
-	if skillfile.Exists(folder) {
-		skillfile.RemoveTree(folder)
-	} else {
-		io.Stderr.Eprintln("  Directory already removed, cleaning lock entry")
-	}
-	try saveOrFail(skills.Without(try lockOrFail(), name))
+func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr {
+	let gone = try skills.Clear(setup.Dir, name)
+	if !skills.Was(gone) { io.Stderr.Eprintln("  Directory already removed, cleaning lock entry") }
+	try saveOrFail(skills.Forget(try lockOrFail(), gone))
 	io.Stdout.Println("  Removed: " + name)
 }
 
-func removeOne(setup SkillsSetup, input string) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr | os.Process {
+func removeOne(setup SkillsSetup, input string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr | os.Process {
 	match skills.ParseSource(input) {
 	case skills.LocalPath as l:
 		let names = try localCandidates(setup, l.Path)
 		let mut installed = []string{}
-		for s in skillfile.List(setup.Dir) { installed = installed.Append(s.Folder) }
+		for s in try skillfile.List(setup.Dir) { installed = installed.Append(s.Folder) }
 		let mut chosen = []string{}
 		for c in names { if contains(installed, c.Name) { chosen = chosen.Append(c.Name) } }
 		if len(chosen) == 0 {
@@ -214,7 +192,7 @@ func contains(xs []string, x string) bool {
 	false
 }
 
-func removeSkills(setup SkillsSetup, names []string) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr | os.Process {
+func removeSkills(setup SkillsSetup, names []string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr | os.Process {
 	for n in names {
 		if len(names) > 1 { io.Stdout.Println("\n— " + n + " —") }
 		try removeOne(setup, n)
@@ -270,11 +248,11 @@ func movedDir(h github.Hub, src repoSource, current string) Option[string] needs
 	None
 }
 
-func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched needs fs.Files | http.Network | exec.Runner | Scheduler {
+func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched | skills.DiskRefused needs fs.Files | http.Network | exec.Runner | Scheduler {
 	if strings.HasPrefix(e.Source, "local:") {
 		let path = skills.ExpandHome(e.Source[len("local:"):], setup.Home)
-		if !skillfile.Exists(path) { return notFetched{Reason: "local source not found: " + path} }
-		return incoming{Files: skillfile.Walk(path, false), Moved: None}
+		if !(try skills.There(path)) { return notFetched{Reason: "local source not found: " + path} }
+		return incoming{Files: try skills.Walk(path, false), Moved: None}
 	}
 	match skills.ParseSource(e.Source) {
 	case skills.WebFile as w:
@@ -310,27 +288,35 @@ func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched 
 }
 
 func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler {
-	let folder = skills.Join([]string{setup.Dir, named.Name})
-	let installed = if skillfile.Exists(folder) { skillfile.Walk(folder, true) } else { []skills.File{} }
-	let current = skills.Hash(installed)
+	brought(setup, named, dryRun, force) catch {
+	case notFetched as n:
+		skills.NotUpdated{Reason: n.Reason}
+	case skills.DiskRefused as e:
+		skills.Refused{By: e}
+	}
+}
+
+func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome fails notFetched | skills.DiskRefused needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler {
+	let found = try skills.Look(setup.Dir, named.Name)
 	match named.Entry.Hash {
 	case Some[string] as h:
-		if !force && h.Value != current { return skills.Modified }
+		if !force && h.Value != skills.FoundHash(found) { return skills.Modified }
 	case None:
 	}
-	let got = fetchIncoming(setup, named.Entry) catch {
-	case notFetched as n:
-		return skills.NotUpdated{Reason: n.Reason}
+	let got = try fetchIncoming(setup, named.Entry)
+	match skills.Holds(found, got.Files) {
+	case Some[skills.Placed] as same:
+		if got.Moved == None { return skills.Unchanged{Installed: same.Value} }
+		return skills.Changed{Moved: got.Moved, Installed: same, NoBaseline: false}
+	case None:
 	}
-	let same = skills.SameFiles(got.Files, installed)
-	if same && got.Moved == None { return skills.Unchanged{Hash: current} }
-	if !dryRun && !same { skillfile.Sync(setup.Dir, named.Name, got.Files) }
-	skills.Changed{Moved: got.Moved, Hash: skills.Hash(got.Files), NoBaseline: named.Entry.Hash == None && !same}
+	let placed = if dryRun { None } else { Some[skills.Placed]{Value: try skills.Place(setup.Dir, named.Name, got.Files)} }
+	skills.Changed{Moved: got.Moved, Installed: placed, NoBaseline: named.Entry.Hash == None}
 }
 
 func printJSON(r skills.Report) needs io.Stdout { io.Stdout.Println(skills.ReportJSON(r)) }
 
-func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed needs skills.Locks | fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
+func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
 	let lock = try lockOrFail()
 	let entries = skills.Entries(lock)
 	if len(entries) == 0 {
@@ -359,43 +345,54 @@ func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed needs s
 		}
 	}
 	if !c.DryRun {
-		let mut updates = []skills.Result{}
+		let mut updates = []landed{}
 		for r in results {
 			match r.Outcome {
 			case skills.Unchanged as u:
-				if r.Entry.Hash != (Some[string]{Value: u.Hash}) { updates = updates.Append(r) }
-			case skills.Changed:
-				updates = updates.Append(r)
+				if r.Entry.Hash != (Some[string]{Value: skills.HashOf(u.Installed)}) { updates = updates.Append(landed{Installed: u.Installed, Moved: None}) }
+			case skills.Changed as ch:
+				match ch.Installed {
+				case Some[skills.Placed] as p:
+					updates = updates.Append(landed{Installed: p.Value, Moved: ch.Moved})
+				case None:
+				}
 			case _:
 			}
 		}
 		if len(updates) > 0 {
 			let now = isoNow()
 			let mut current = try lockOrFail()
-			for r in updates {
-				match skills.Get(current, r.Name) {
+			for u in updates {
+				match skills.Get(current, skills.NameOf(u.Installed)) {
 				case None:
 				case Some[skills.Entry] as e:
-					let mut path = e.Value.SkillPath
-					let mut hash = e.Value.Hash
-					match r.Outcome {
-					case skills.Unchanged as u:
-						hash = Some[string]{Value: u.Hash}
-					case skills.Changed as ch:
-						hash = Some[string]{Value: ch.Hash}
-						match ch.Moved {
-						case None:
-						case Some[string] as m:
-							path = m.Value
-						}
-					case _:
+					let path = match u.Moved {
+					case None:
+						e.Value.SkillPath
+					case Some[string] as m:
+						m.Value
 					}
-					current = skills.Put(current, r.Name, skills.Entry{..e.Value, SkillPath: path, Hash: hash, UpdatedAt: now})
+					current = skills.Record(current, u.Installed, skills.Origin{Source: e.Value.Source, SkillPath: path, Ref: e.Value.Ref}, now)
 				}
 			}
 			try saveOrFail(current)
 		}
 	}
+	reportUpdate(report, c)
+	// The reference ends on the first folder the host refuses, before the lock
+	// is written; here the others are finished and noted first.
+	for r in results {
+		match r.Outcome {
+		case skills.Refused as x:
+			return x.By
+		case _:
+		}
+	}
+}
+
+type landed { Installed skills.Placed, Moved Option[string] }
+
+func reportUpdate(report skills.Report, c UpdateSkills) needs io.Stdout | io.Stderr {
 	if c.Json {
 		printJSON(report)
 		return

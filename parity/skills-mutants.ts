@@ -48,15 +48,15 @@ const mutants: Mutant[] = [
   {
     name: "dry-run-writes",
     file: "cli/skills.ergo",
-    from: "if !dryRun && !same {",
-    to: "if !same {",
+    from: "let placed = if dryRun {",
+    to: "let placed = if false {",
     seam: "http",
   },
   {
     name: "local-edit-overwritten",
     file: "cli/skills.ergo",
-    from: "if !force && h.Value != current { return skills.Modified }",
-    to: "if false && h.Value != current { return skills.Modified }",
+    from: "if !force && h.Value != skills.FoundHash(found) { return skills.Modified }",
+    to: "if false && h.Value != skills.FoundHash(found) { return skills.Modified }",
     seam: "http",
   },
   {

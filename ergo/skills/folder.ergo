@@ -1,0 +1,239 @@
+import filepath
+import fs
+import okraport/tree
+import strings
+
+// What the skills folder holds, and the only ways it changes. The lock takes
+// nobody's word for an install or a removal: Record wants a Placed and Forget
+// a Gone, and only this file makes one, from what the disk did.
+
+// DiskRefused is a file or folder the host would not read, write or remove.
+// The reference ends on one wherever it happens, so it is no skill's Failed.
+type DiskRefused { Path string, Reason string }
+
+func gone(path string) DiskRefused { DiskRefused{Path: path, Reason: "no such file or directory"} }
+
+func denied(path string) DiskRefused { DiskRefused{Path: path, Reason: "permission denied"} }
+
+// There is whether path names anything, links followed.
+func There(path string) bool fails DiskRefused needs fs.Files {
+	let _ = fs.Files.Stat(path) catch {
+	case fs.NotFound:
+		return false
+	case fs.Denied:
+		return denied(path)
+	case fs.Failed as e:
+		return DiskRefused{Path: path, Reason: e.Reason}
+	}
+	true
+}
+
+// Children is the names of the entries of the folder path.
+func Children(path string) []string fails DiskRefused needs fs.Files {
+	fs.Files.ReadDir(path) catch {
+	case fs.NotFound:
+		return gone(path)
+	case fs.Denied:
+		return denied(path)
+	case fs.Failed as e:
+		return DiskRefused{Path: path, Reason: e.Reason}
+	}
+}
+
+// Content is the bytes of the file path.
+func Content(path string) string fails DiskRefused needs fs.Files {
+	fs.Files.ReadFile(path) catch {
+	case fs.NotFound:
+		return gone(path)
+	case fs.Denied:
+		return denied(path)
+	case fs.Failed as e:
+		return DiskRefused{Path: path, Reason: e.Reason}
+	}
+}
+
+// Walk is every file under path with its path inside it, links followed.
+// Hidden entries are kept only when hidden is true. A file that cannot be read
+// fails the walk: a skill without it is not the skill.
+func Walk(path string, hidden bool) []File fails DiskRefused needs fs.Files { try walkInto(path, "", hidden) }
+
+func walkInto(path string, prefix string, hidden bool) []File fails DiskRefused needs fs.Files {
+	let mut out = []File{}
+	for entry in try Children(path) {
+		if !hidden && strings.HasPrefix(entry, ".") { continue }
+		let full = filepath.Join([]string{path, entry})
+		let relative = if prefix == "" { entry } else { prefix + "/" + entry }
+		let info = fs.Files.Stat(full) catch {
+		case fs.NotFound:
+			return gone(full)
+		case fs.Denied:
+			return denied(full)
+		case fs.Failed as e:
+			return DiskRefused{Path: full, Reason: e.Reason}
+		}
+		if info.Dir {
+			for f in try walkInto(full, relative, hidden) { out = out.Append(f) }
+		} else {
+			out = out.Append(File{Path: relative, Content: try Content(full)})
+		}
+	}
+	out
+}
+
+// ---- what is proved
+
+// Placed is a skill whose folder holds exactly the files with hash.
+type Placed { name string, hash string }
+
+// Gone is a skill with no folder; was is whether this run removed one.
+type Gone { name string, was bool }
+
+// Found is the files of one skill's folder, hidden ones too, as they were read.
+type Found { name string, files []File, hash string }
+
+func NameOf(p Placed) string { p.name }
+
+func HashOf(p Placed) string { p.hash }
+
+func Was(g Gone) bool { g.was }
+
+func FoundHash(f Found) string { f.hash }
+
+// Look reads name's folder; one that is not there has no files.
+func Look(dir string, name string) Found fails DiskRefused needs fs.Files {
+	let folder = filepath.Join([]string{dir, name})
+	let files = if try There(folder) { try Walk(folder, true) } else { []File{} }
+	Found{name: name, files: files, hash: Hash(files)}
+}
+
+// Holds is the proof that a folder already has files.
+func Holds(f Found, files []File) Option[Placed] {
+	if SameFiles(files, f.files) { Some[Placed]{Value: Placed{name: f.name, hash: f.hash}} } else { None }
+}
+
+// ---- changes
+
+// Place makes files the whole of dir/name. They are written to a hidden folder
+// beside it and moved in when all are there, so a run that fails or is killed
+// leaves the skill as it was, or gone, and never a part of one. What was
+// there before moves out first and is deleted last.
+func Place(dir string, name string, files []File) Placed fails DiskRefused needs fs.Files | fs.Writes {
+	let folder = filepath.Join([]string{dir, name})
+	tree.Check(folder) catch {
+	case tree.Kept as k:
+		return denied(k.Path)
+	}
+	try folderAt(filepath.Dir(folder))
+	try folderAt(dir)
+	let staging = fs.MkdirTemp(dir, ".okra-") catch {
+	case fs.NotFound:
+		return gone(dir)
+	case fs.Denied:
+		return denied(dir)
+	case fs.Failed as e:
+		return DiskRefused{Path: dir, Reason: e.Reason}
+	}
+	moveIn(folder, staging, files) catch {
+	case DiskRefused as e:
+		sweep(staging)
+		return e
+	}
+	sweep(staging)
+	Placed{name: name, hash: Hash(files)}
+}
+
+func moveIn(folder string, staging string, files []File) fails DiskRefused needs fs.Files | fs.Writes {
+	let whole = filepath.Join([]string{staging, "new"})
+	let before = filepath.Join([]string{staging, "old"})
+	try folderAt(whole)
+	for f in files {
+		let path = filepath.Join([]string{whole, f.Path})
+		try folderAt(filepath.Dir(path))
+		try written(path, f.Content)
+	}
+	let there = try moved(folder, before)
+	let _ = moved(whole, folder) catch {
+	case DiskRefused as e:
+		if there {
+			let _ = moved(before, folder) catch {
+			case DiskRefused:
+				false
+			}
+		}
+		return e
+	}
+}
+
+// sweep removes the staging folder. What the host keeps of it is hidden, and
+// the skill itself is right by then.
+func sweep(staging string) needs fs.Files | fs.Writes {
+	tree.Remove(staging) catch {
+	case tree.Kept:
+	}
+}
+
+// Clear removes name's folder. One the host keeps stays whole where a folder in
+// it may not be changed, and is no Gone either way.
+func Clear(dir string, name string) Gone fails DiskRefused needs fs.Files | fs.Writes {
+	let folder = filepath.Join([]string{dir, name})
+	if !(try There(folder)) { return Gone{name: name, was: false} }
+	tree.RemoveWhole(folder) catch {
+	case tree.Kept as k:
+		return denied(k.Path)
+	}
+	Gone{name: name, was: true}
+}
+
+func folderAt(path string) fails DiskRefused needs fs.Writes {
+	fs.Writes.MkdirAll(path) catch {
+	case fs.Denied:
+		return denied(path)
+	case fs.Failed as e:
+		return DiskRefused{Path: path, Reason: e.Reason}
+	}
+}
+
+func written(path string, text string) fails DiskRefused needs fs.Writes {
+	fs.Writes.WriteFile(path, text) catch {
+	case fs.NotFound:
+		return gone(path)
+	case fs.Denied:
+		return denied(path)
+	case fs.Failed as e:
+		return DiskRefused{Path: path, Reason: e.Reason}
+	}
+}
+
+// moved renames from to to; false is that nothing was at from.
+func moved(from string, to string) bool fails DiskRefused needs fs.Writes {
+	fs.Writes.Rename(from, to) catch {
+	case fs.NotFound:
+		return false
+	case fs.Denied:
+		return denied(from)
+	case fs.Failed as e:
+		return DiskRefused{Path: from, Reason: e.Reason}
+	case fs.CrossDevice:
+		return DiskRefused{Path: from, Reason: "on another disk than " + to}
+	}
+	true
+}
+
+// ---- the lock
+
+// Origin is where a skill's files came from.
+type Origin { Source string, SkillPath string, Ref Option[string] }
+
+// Record notes an installed skill; one the lock knows keeps its first date.
+func Record(l Lock, p Placed, from Origin, now string) Lock {
+	let since = match Get(l, p.name) {
+	case None:
+		now
+	case Some[Entry] as e:
+		e.Value.InstalledAt
+	}
+	put(l, p.name, Entry{Source: from.Source, SkillPath: from.SkillPath, Ref: from.Ref, Hash: Some[string]{Value: p.hash}, InstalledAt: since, UpdatedAt: now})
+}
+
+// Forget drops a removed skill.
+func Forget(l Lock, g Gone) Lock { without(l, g.name) }

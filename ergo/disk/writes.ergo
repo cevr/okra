@@ -1,0 +1,48 @@
+import fs
+import fstest
+
+// Writes is the host's disk with the one thing its replace-by-rename loses: a
+// file its owner made read-only is refused, as a program that writes in place
+// is refused, and not replaced.
+type Writes { files fs.Files, writes fs.Writes } implements fs.Writes
+
+func New(files fs.Files, writes fs.Writes) Writes { Writes{files: files, writes: writes} }
+
+func mayReplace(d Writes, path string) fails fs.Denied {
+	let info = d.files.Stat(path) catch {
+	case _:
+		return
+	}
+	if !info.Dir && (info.Perm/128)%2 == 0 { fail fs.Denied{Path: path} }
+}
+
+func WriteFile(d Writes, path string, text string) fails fs.NotFound | fs.Denied | fs.Failed {
+	try mayReplace(d, path)
+	try d.writes.WriteFile(path, text)
+}
+
+func WriteFileMode(d Writes, path string, text string, mode fs.Mode) fails fs.NotFound | fs.Denied | fs.Failed {
+	try mayReplace(d, path)
+	try d.writes.WriteFileMode(path, text, mode)
+}
+
+func MkdirAll(d Writes, path string) fails fs.Denied | fs.Failed { try d.writes.MkdirAll(path) }
+
+func MkdirAllMode(d Writes, path string, mode fs.Mode) fails fs.Denied | fs.Failed { try d.writes.MkdirAllMode(path, mode) }
+
+func AppendFile(d Writes, path string, text string) fails fs.NotFound | fs.Denied | fs.Failed { try d.writes.AppendFile(path, text) }
+
+func Chmod(d Writes, path string, mode fs.Mode) fails fs.NotFound | fs.Denied | fs.Failed { try d.writes.Chmod(path, mode) }
+
+func Rename(d Writes, from string, to string) fails fs.NotFound | fs.Denied | fs.Failed | fs.CrossDevice { try d.writes.Rename(from, to) }
+
+func Remove(d Writes, path string) fails fs.NotFound | fs.Denied | fs.Failed { try d.writes.Remove(path) }
+
+func Mkdir(d Writes, path string, mode fs.Mode) fails fs.NotFound | fs.Denied | fs.Failed | fs.Exists { try d.writes.Mkdir(path, mode) }
+
+func overMemory() Writes {
+	let memory = fstest.NewMemory()
+	New(memory, memory)
+}
+
+let inMemory = context { fs.Writes: overMemory() }

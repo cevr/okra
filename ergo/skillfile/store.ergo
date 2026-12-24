@@ -2,7 +2,6 @@ import filepath
 import fs
 import okraport/repo
 import okraport/skills
-import okraport/tree
 import strings
 
 // The skills folder: installed skill folders and .skill-lock.json.
@@ -56,47 +55,26 @@ func Save(s Store, l skills.Lock) fails skills.LockFailed {
 	}
 }
 
-// Exists is whether path names anything, links followed.
-func Exists(path string) bool needs fs.Files {
-	let _ = fs.Files.Stat(path) catch {
-	case _:
-		return false
-	}
-	true
-}
-
-func isDir(path string) bool needs fs.Files {
-	let info = fs.Files.Stat(path) catch {
-	case _:
-		return false
-	}
-	info.Dir
-}
-
 // Installed is a skill folder of the skills folder.
 type Installed { Name string, Description string, Folder string }
 
 // List is the skills folder's skills: each folder (not hidden) with a
 // SKILL.md, named by its front matter or else its folder, in the
 // reference's localeCompare order. Ties keep folder-name order.
-func List(dir string) []Installed needs fs.Files {
-	if !Exists(dir) { return []Installed{} }
-	let names = fs.Files.ReadDir(dir) catch {
-	case _:
-		return []Installed{}
-	}
+func List(dir string) []Installed fails skills.DiskRefused needs fs.Files {
+	if !(try skills.There(dir)) { return []Installed{} }
 	let mut found = []Installed{}
-	for entry in names {
+	for entry in try skills.Children(dir) {
 		if strings.HasPrefix(entry, ".") { continue }
 		let folder = filepath.Join([]string{dir, entry})
-		if !isDir(folder) { continue }
-		let md = filepath.Join([]string{folder, "SKILL.md"})
-		if !Exists(md) { continue }
-		let content = fs.Files.ReadFile(md) catch {
+		let info = fs.Files.Stat(folder) catch {
 		case _:
 			continue
 		}
-		match skills.ParseFrontmatter(content) {
+		if !info.Dir { continue }
+		let md = filepath.Join([]string{folder, "SKILL.md"})
+		if !(try skills.There(md)) { continue }
+		match skills.ParseFrontmatter(strings.ToValidUTF8(try skills.Content(md), "\uFFFD")) {
 		case None:
 			found = found.Append(Installed{Name: entry, Description: "", Folder: entry})
 		case Some[skills.Frontmatter] as fm:
@@ -104,64 +82,4 @@ func List(dir string) []Installed needs fs.Files {
 		}
 	}
 	repo.SortLike(found, func(a Installed, b Installed) Option[int64] { Some[int64]{Value: int64(repo.Collate(a.Name, b.Name))} })
-}
-
-// Walk is every file under path with its path inside it, links followed.
-// Hidden entries are kept only when hidden is true.
-func Walk(path string, hidden bool) []skills.File needs fs.Files {
-	walkInto(path, "", hidden)
-}
-
-func walkInto(path string, prefix string, hidden bool) []skills.File needs fs.Files {
-	let names = fs.Files.ReadDir(path) catch {
-	case _:
-		return []skills.File{}
-	}
-	let mut out = []skills.File{}
-	for entry in names {
-		if !hidden && strings.HasPrefix(entry, ".") { continue }
-		let full = filepath.Join([]string{path, entry})
-		let relative = if prefix == "" { entry } else { prefix + "/" + entry }
-		if isDir(full) {
-			for f in walkInto(full, relative, hidden) { out = out.Append(f) }
-		} else {
-			let content = fs.Files.ReadFile(full) catch {
-			case _:
-				continue
-			}
-			out = out.Append(skills.File{Path: relative, Content: content})
-		}
-	}
-	out
-}
-
-// RemoveTree removes path and everything under it; what the host keeps stays.
-func RemoveTree(path string) needs fs.Files | fs.Writes {
-	tree.Remove(path) catch {
-	case tree.Kept:
-	}
-}
-
-// Install writes files into dir/name, making folders as needed.
-func Install(dir string, name string, files []skills.File) needs fs.Writes {
-	let folder = filepath.Join([]string{dir, name})
-	fs.Writes.MkdirAll(folder) catch {
-	case _:
-	}
-	for f in files {
-		let path = filepath.Join([]string{folder, f.Path})
-		fs.Writes.MkdirAll(filepath.Dir(path)) catch {
-		case _:
-		}
-		fs.Writes.WriteFile(path, f.Content) catch {
-		case _:
-		}
-	}
-}
-
-// Sync replaces dir/name with files.
-func Sync(dir string, name string, files []skills.File) needs fs.Files | fs.Writes {
-	let folder = filepath.Join([]string{dir, name})
-	if Exists(folder) { RemoveTree(folder) }
-	Install(dir, name, files)
 }
