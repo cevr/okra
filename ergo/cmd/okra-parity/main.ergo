@@ -24,8 +24,8 @@ import strconv
 import strings
 import term
 import time
-// The binary carries Go's zone data: a zone the host lacks still loads.
-import go time/tzdata
+import tz
+import tz/iana
 
 // loopback admits only a literal IPv4 loopback HTTP origin with a port.
 func loopback(value Option[string]) string fails os.Exit {
@@ -49,7 +49,7 @@ func loopback(value Option[string]) string fails os.Exit {
 // Offline entry for the parity harness: the same CLI, with every registry
 // URL sent to one loopback fake and no other origin reachable. The shipped
 // entry reads no such variable.
-func main() fails os.Exit needs Ambient | go.Foreign {
+func main() fails os.Exit needs Ambient {
 	let process = os.NewHost()
 	let disk = fs.NewHost()
 	let home = process.Getenv("HOME")
@@ -85,7 +85,7 @@ func main() fails os.Exit needs Ambient | go.Foreign {
 	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))
 	let folder = with context { fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } { checkout.New(dir, transport) }
 	let repos = with context { repo.Catalog: cachefile.New(disk, disk, dir), repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
-	with context { keys.Store: keyfile.New(disk, disk, home), repo.Repos: repos, skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } {
+	with context { keys.Store: keyfile.New(disk, disk, home), repo.Repos: repos, skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), tz.Zones: iana.New(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } {
 		// OKRA_PARITY_NOW (Unix milliseconds, whole seconds) freezes the
 		// clock, as the schedule reference's Date.now is frozen.
 		match try frozen(process.Getenv("OKRA_PARITY_NOW")) {

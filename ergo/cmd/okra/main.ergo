@@ -22,14 +22,14 @@ import os
 import rand
 import term
 import time
-// The binary carries Go's zone data: a zone the host lacks still loads.
-import go time/tzdata
+import tz
+import tz/iana
 
 // Registry documents and tarballs are buffered, as the reference buffers
 // them; the budget bounds memory. Redirects follow fetch's default limit.
 let registryLimits = http.Limits{MaxBodyBytes: 536870912, MaxHeaderBytes: 1048576, IdleTimeout: 30s, ReadHeaderTimeout: 30s, ReadBodyTimeout: 30s}
 
-func main() fails os.Exit needs Ambient | go.Foreign {
+func main() fails os.Exit needs Ambient {
 	let process = os.NewHost()
 	let disk = fs.NewHost()
 	let home = process.Getenv("HOME")
@@ -54,7 +54,7 @@ func main() fails os.Exit needs Ambient | go.Foreign {
 	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))
 	let folder = with context { fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network } { checkout.New(dir, registryhttp.Direct()) }
 	let repos = with context { repo.Catalog: cachefile.New(disk, disk, dir), repo.Checkouts: folder, repo.Progress: narrator, time.Clock: time.NewHost() } { repo.New() }
-	with context { keys.Store: keyfile.New(disk, disk, home), repo.Repos: repos, skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network, time.Clock: time.NewHost() } {
+	with context { keys.Store: keyfile.New(disk, disk, home), repo.Repos: repos, skills.Locks: skillfile.New(disk, disk, kit.Dir), schedule.Tasks: tasks, term.Terminal: term.NewHost(), Scheduler: NewLiveScheduler(), Random: rand.NewHost(), tz.Zones: iana.New(), os.Process: process, io.Stdin: io.NewStdin(), io.Stdout: io.NewHost(), io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, exec.Runner: runner, http.Network: network, time.Clock: time.NewHost() } {
 		let args = os.Process.Args()
 		try cli.Run(args, how.All(), kit, imagehttp.Direct())
 	}

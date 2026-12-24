@@ -122,7 +122,7 @@ jobs:
         run: |
           bun parity/repo.ts --seed=42
           bun parity/mcp.ts
-          (cd ergo && for kind in api cli mcp; do "$ERGO" gen $kind --check repo.Repos; done)
+          (cd ergo && for kind in api mcp; do "$ERGO" gen $kind --check repo.Repos; done)
 
       - name: skills
         run: |

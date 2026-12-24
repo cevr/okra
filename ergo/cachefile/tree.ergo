@@ -1,12 +1,10 @@
 import filepath
 import fs
-import go os
 import okraport/repo
+import okraport/tree
 import strings
 
-// The cache tree. Removal goes through Go's os.RemoveAll, which removes a
-// symbolic link and never what it points at; std fs has no Lstat, and a
-// walk over Stat would follow a link out of the cache.
+// The cache tree. Removal is package tree's: a link goes, its target stays.
 
 func Exists(path string) bool needs fs.Files {
 	let _ = fs.Files.Stat(path) catch {
@@ -82,16 +80,16 @@ func Size(path string) int needs fs.Files {
 // RemoveFailed is a tree the host would not remove.
 type RemoveFailed { Path string }
 
-func Remove(path string) fails RemoveFailed needs fs.Files | go.Foreign | Ambient {
+func Remove(path string) fails RemoveFailed needs fs.Files | fs.Writes {
 	if !Exists(path) { return }
-	os.RemoveAll(path) catch {
-	case go.Error:
+	tree.Remove(path) catch {
+	case tree.Kept:
 		return RemoveFailed{Path: path}
 	}
 }
 
 // Clear empties the cache folder and makes it again.
-func Clear(dir string) fails RemoveFailed needs fs.Files | fs.Writes | go.Foreign | Ambient {
+func Clear(dir string) fails RemoveFailed needs fs.Files | fs.Writes {
 	if !Exists(dir) { return }
 	try Remove(dir)
 	Ensure(dir)

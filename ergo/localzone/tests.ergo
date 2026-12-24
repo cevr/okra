@@ -1,0 +1,21 @@
+import strings
+import tz
+import tz/iana
+
+// The names table was measured against Go's copy of the time zone database
+// (scripts/zone-names.ts); the program carries std's. Every zone the table
+// names must be in it.
+test EveryNamedZoneIsCarried {
+	let zones = iana.New()
+	let mut missing = []string{}
+	for line in strings.Split(strings.TrimSpace(names), "\n") {
+		let alias = strings.IndexAny(line, "=>")
+		let name = if alias < 0 { line } else { line[alias+1:] }
+		let _ = iana.Load(zones, name) catch {
+		case tz.UnknownZone:
+			missing = missing.Append(name)
+			continue
+		}
+	}
+	assert strings.Join(missing, " ") == ""
+}

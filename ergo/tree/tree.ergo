@@ -1,0 +1,97 @@
+import filepath
+import fs
+import os
+
+// Kept is a path the host would not remove.
+type Kept { Path string }
+
+// Remove removes path and everything below it. A symbolic link is removed
+// and what it points at stays. A path that is not there is no failure. It
+// goes on past what the host keeps, and then names the first such path.
+func Remove(path string) fails Kept needs fs.Files | fs.Writes {
+	let info = fs.Files.Lstat(path) catch {
+	case fs.NotFound:
+		return
+	case _:
+		return Kept{Path: path}
+	}
+	let mut kept Option[Kept] = None
+	if info.Dir {
+		let entries = fs.Files.ReadDir(path) catch {
+		case _:
+			[]string{}
+		}
+		for entry in entries {
+			Remove(filepath.Join([]string{path, entry})) catch {
+			case Kept as k:
+				if kept == None { kept = Some[Kept]{Value: k} }
+			}
+		}
+	}
+	match kept {
+	case Some[Kept] as k:
+		return k.Value
+	case None:
+	}
+	fs.Writes.Remove(path) catch {
+	case fs.NotFound:
+		return
+	case _:
+		return Kept{Path: path}
+	}
+}
+
+// removal is what one Remove did in the case's own folder of the host.
+type removal {
+	Saw() string,
+	// NeverFollowsALink: a link inside the tree goes and what it points at
+	// stays, and so does a sibling. Removing what is gone is no failure.
+	law NeverFollowsALink() { removal.Saw() == "gone kept kept again" },
+}
+
+type removed { saw string } implements removal
+
+func Saw(r removed) string { r.saw }
+
+let inTestFolder = context needs os.TestAmbient { removal: onHost(fs.NewTestHost()) }
+
+func onHost(host fs.Host) removed {
+	let saw = with context { fs.Files: host, fs.Writes: host } { removedBesideALink(host) }
+	removed{saw: saw}
+}
+
+func removedBesideALink(host fs.Host) string needs fs.Files | fs.Writes {
+	for dir in []string{"outside", "cache/a/b"} {
+		fs.Writes.MkdirAll(dir) catch {
+		case _:
+			return "no folder"
+		}
+	}
+	for file in []string{"outside/file", "cache/a/b/file", "cache/sibling"} {
+		fs.Writes.WriteFile(file, "x") catch {
+		case _:
+			return "no file"
+		}
+	}
+	fs.Symlink(host, "../../outside", "cache/a/link") catch {
+	case _:
+		return "no link"
+	}
+	Remove("cache/a") catch {
+	case Kept as k:
+		return "kept " + k.Path
+	}
+	let there = func(path string) string needs fs.Files {
+		let _ = fs.Files.Lstat(path) catch {
+		case _:
+			return "gone"
+		}
+		"kept"
+	}
+	let seen = there("cache/a") + " " + there("outside/file") + " " + there("cache/sibling")
+	Remove("cache/a") catch {
+	case Kept:
+		return seen + " fails"
+	}
+	seen + " again"
+}

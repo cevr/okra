@@ -129,8 +129,8 @@ func multipart(input image.Input, boundary string) string {
 		let text = match field.Value {
 		case json.Str as s:
 			s.Value
-		case other:
-			encoded(other)
+		case _:
+			encoded(field.Value)
 		}
 		out = out + formValue(boundary, field.Key, text)
 	}

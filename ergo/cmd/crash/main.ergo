@@ -1,0 +1,68 @@
+// A native image of this program dies with memory corruption; the Go route
+// runs it. It is here for the Ergo team, not part of okra.
+import fs
+import http
+import io
+import okraport/counsel
+import strings
+import okraport/imagehttp
+import os
+import time
+
+func main() needs Ambient {
+	let process = os.NewHost()
+	let disk = fs.NewHost()
+	let network = http.NewNet(http.AnyOrigin, http.Limits{MaxBodyBytes: 1048576, MaxHeaderBytes: 65536, IdleTimeout: 5s, ReadHeaderTimeout: 5s, ReadBodyTimeout: 5s}, http.Follow{MaxHops: 2}) catch {
+	case _:
+		return
+	}
+	with context { Scheduler: NewLiveScheduler(), os.Process: process, io.Stderr: io.NewErrors(), fs.Files: disk, fs.Writes: disk, http.Network: network, time.Clock: time.NewHost() } {
+		io.Stderr.Eprintln("models")
+		io.Stderr.Eprintln("\(len(imagehttp.Models("/nonexistent", imagehttp.Direct())))")
+		invocations()
+		invocations()
+	}
+}
+
+func which(name string) Option[string] needs fs.Files | os.Process {
+	let path = match os.Process.Getenv("PATH") {
+	case None:
+		return None
+	case Some[string] as p:
+		p.Value
+	}
+	for dir in strings.Split(path, ":") {
+		let candidate = dir + "/" + name
+		let info = fs.Files.Stat(candidate) catch {
+		case _:
+			continue
+		}
+		if !info.Dir { return Some[string]{Value: candidate} }
+	}
+	None
+}
+
+func invocations() needs fs.Files | fs.Writes | os.Process | http.Network | time.Clock | Scheduler | io.Stderr {
+	io.Stderr.Eprintln("1")
+	let cmd = match which("sh") {
+	case None:
+		return
+	case Some[string] as p:
+		p.Value
+	}
+	io.Stderr.Eprintln("2 " + cmd)
+	let home = os.Process.Getenv("HOME")
+	let homeText = match home {
+	case None:
+		""
+	case Some[string] as h:
+		h.Value
+	}
+	let models = if home == None || home == (Some[string]{Value: ""}) { []string{counsel.FallbackModel} } else { imagehttp.Models(homeText, imagehttp.Direct()) }
+	io.Stderr.Eprintln("3 \(len(models))")
+	let mut out = []counsel.Invocation{}
+	for m in models { out = out.Append(counsel.CodexInvocation(cmd, "/x/prompt.md", counsel.Standard, "/x", m)) }
+	io.Stderr.Eprintln("4 \(len(out))")
+	let first = out[0]
+	io.Stderr.Eprintln(counsel.EncodePreview(counsel.Preview{Source: "a", Target: "b", Profile: "c", PromptSource: "d", OutputBucket: "e", OutputDir: "f", PromptFilePath: "g", Invocation: counsel.InvocationPreview{Cmd: first.Cmd, Args: first.Args, Cwd: first.Cwd, Model: first.Model}}))
+}

@@ -1,11 +1,15 @@
 #!/bin/bash
 # Measures okra as it was (TypeScript on Bun, the last commit before the port)
-# against okra as it ships (one Ergo binary), and writes ergo/MEASUREMENTS.md.
-# Offline and in a scratch HOME, apart from the first run's package install.
+# against okra as it is (one Ergo binary), and writes ergo/MEASURE.md: every
+# number with the command that gave it. Offline and in a scratch HOME, apart
+# from the first run's package install.
 #
 #   ERGO=/path/to/ergo bun run build && ergo/measure.sh [REFERENCE_DIR]
 #
 # REFERENCE_DIR is made by `bun parity/reference.ts DIR` when it is not there.
+# NATIVE=FILE adds a column for the native image, built apart with
+# `ERGO_STD=<checkout>/std ergo-self build -o FILE ./cmd/okra` in ergo/, and
+# NATIVE_FROM names the compiler commit it came from.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
@@ -15,9 +19,10 @@ reference=${1:-$work/reference}
 runs=${RUNS:-20}
 bun parity/reference.ts "$reference"
 bun=$(bun -e 'console.log(require("node:fs").realpathSync(process.execPath))')
-native=$root/bin/okra-ergo
+binary=$root/bin/okra-ergo
+native=${NATIVE:-}
 old=("$bun" "$reference/src/main.ts")
-new=("$native")
+new=("$binary")
 
 # The recorded inputs: a cache index of 2,000 packages, and 50 skill folders.
 mkdir -p "$work/home/.cache/repo" "$work/skills-source"
@@ -46,59 +51,89 @@ once() {
       my $log = shift; my $start = time;
       my $pid = fork; if (!$pid) { exec @ARGV or die }
       waitpid $pid, 0; my $status = $?;
-      open my $f, ">", $log; printf $f "%.6f\n", time - $start; exit($status >> 8);
+      open my $f, ">", $log; printf $f "%.6f\n", time - $start; exit($status & 127 ? 1 : $status >> 8);
     ' "$work/seconds" "$@" > "$work/out" 2> "$work/err" ||
     { echo "failed: $*" >&2; cat "$work/err" >&2; exit 1; }
+  # Seconds, then peak bytes.
   echo "$(cat "$work/seconds") $(awk '/maximum resident set size/ { print $1 }' "$work/err")"
 }
 median() { sort -n | awk '{ v[NR] = $1 } END { print (v[int((NR + 1) / 2)] + v[int(NR / 2) + 1]) / 2 }'; }
-
+times() { echo "$(cut -d' ' -f1 "$1" | median) $(cut -d' ' -f1 "$1" | sort -n | head -1)" | awk '{ printf "%.1f ms (min %.1f)", $1 * 1000, $2 * 1000 }'; }
+peak() { cut -d' ' -f2 "$1" | median | awk '{ printf "%d", $1 }'; }
 rows=""
-# compare LABEL ARGS... : the two programs take turns, so a busy host slows both.
+# compare COMMAND ARGS... : the programs take turns, so a busy host slows all.
+# COMMAND is how the table names it, after the program.
 compare() {
-  local label=$1 side; shift
-  : > "$work/old"; : > "$work/new"
-  once "${old[@]}" "$@" > /dev/null; cp "$work/out" "$work/old-out"
-  once "${new[@]}" "$@" > /dev/null; cp "$work/out" "$work/new-out"
-  [ "$1" = --help ] || cmp "$work/old-out" "$work/new-out"
-  for _ in $(seq 1 "$runs"); do
-    once "${old[@]}" "$@" >> "$work/old"
-    once "${new[@]}" "$@" >> "$work/new"
+  local shown=$1; shift
+  local sides=(old new)
+  local crashed=
+  if [ -n "$native" ]; then
+    if (run_side native "$@") > /dev/null 2>&1; then sides+=(native); else crashed=1; fi
+  fi
+  local side i a b
+  for side in "${sides[@]}"; do
+    run_side "$side" "$@" > /dev/null
+    cp "$work/out" "$work/$side-out"
+    : > "$work/$side"
+    [ "$1" = --help ] || cmp "$work/old-out" "$work/$side-out"
   done
-  local a b c d
-  a=$(cut -d' ' -f1 "$work/old" | median); b=$(cut -d' ' -f1 "$work/new" | median)
-  c=$(cut -d' ' -f2 "$work/old" | median); d=$(cut -d' ' -f2 "$work/new" | median)
-  rows+=$(awk -v l="$label" -v a="$a" -v b="$b" -v c="$c" -v d="$d" 'BEGIN {
-    printf "| %s, wall time | %.1f ms | %.1f ms | %.1fx |\n", l, a * 1000, b * 1000, a / b
-    printf "| %s, peak memory | %.1f MB | %.1f MB | %.1fx |", l, c / 1e6, d / 1e6, c / d
-  }')$'\n'
+  for ((i = 0; i < runs; i++)); do
+    for side in "${sides[@]}"; do run_side "$side" "$@" >> "$work/$side"; done
+  done
+  a="| \`$shown\`, wall time | \`okra $shown\`, timed by perl's Time::HiRes |"
+  b="| \`$shown\`, peak memory (bytes) | \`/usr/bin/time -l okra $shown\` |"
+  for side in "${sides[@]}"; do a+=" $(times "$work/$side") |"; b+=" $(peak "$work/$side") |"; done
+  if [ -n "$crashed" ]; then a+=" crashes |"; b+=" crashes |"; fi
+  rows+="$a"$'\n'"$b"$'\n'
+}
+run_side() {
+  local side=$1; shift
+  case $side in
+    old) once "${old[@]}" "$@" ;;
+    new) once "${new[@]}" "$@" ;;
+    native) once "$native" "$@" ;;
+  esac
 }
 bytes() { find "$@" -type f -exec stat -f %z {} + | awk '{ s += $1 } END { printf "%d", s }'; }
 
 before=$(sysctl -n vm.loadavg | tr -d '{}' | xargs)
-compare "Start (\`--help\`)" --help
-compare "\`repo list --json\`, 2,000 packages" "${list[@]}"
-compare "\`skills add DIR...\`, 50 skills" "${add[@]}"
+compare "--help" --help
+compare "repo list --json" "${list[@]}"
+compare "skills add DIR..." "${add[@]}"
 after=$(sysctl -n vm.loadavg | tr -d '{}' | xargs)
 
-runtime=$(bytes "$bun"); source=$(bytes "$reference/src" "$reference/package.json" "$reference/node_modules")
-binary=$(bytes "$native")
+runtime=$(bytes "$bun")
+packages=$(bytes "$reference/src" "$reference/package.json" "$reference/node_modules")
+commit=$(sed -n 's/^export const lastTypeScript = "\(.......\).*/\1/p' parity/reference.ts)
+old_lines=$(find "$reference/src" -name '*.ts' -exec cat {} + | wc -l | xargs)
+new_lines=$(find ergo -name '*.ergo' -exec cat {} + | wc -l | xargs)
+old_deps=$(find "$reference/node_modules" -path '*/node_modules/*' -name package.json -print |
+  grep -cE '/node_modules/(@[^/]+/)?[^/]+/package.json$')
+new_deps=$(grep -c '^require' ergo/ergo.mod || true)
+extra() { [ -z "$native" ] || printf ' %s |' "$1"; }
 {
   echo "# Measurements"
   echo
   echo "Written by \`ergo/measure.sh\`; do not edit. The original is okra's last TypeScript"
-  echo "commit ($(sed -n 's/^export const lastTypeScript = "\(.......\).*/\1/p' parity/reference.ts)) on Bun $("$bun" --version); the Ergo program is this tree's \`bin/okra-ergo\`."
-  echo "Times and memory are medians of $runs runs, the two programs taking turns."
-  echo "Peak memory is \`/usr/bin/time -l\`'s maximum resident set size. MB is 1,000,000 bytes."
+  echo "commit, $commit, in a folder REF that \`bun parity/reference.ts REF\` makes, run as"
+  echo "\`bun REF/src/main.ts\` on Bun $("$bun" --version). The Go-route binary is \`bin/okra-ergo\`"
+  echo "from \`bun run build\` (\`ergo build ergo/cmd/okra\`), compiler $(sed -n 's/.*"ergo": "\(..........\).*/\1/p' ergo-toolchain.json)."
+  [ -z "$native" ] || echo "The native image is the same source by \`ERGO_STD=<checkout>/std ergo-self build -o FILE ./cmd/okra\`, compiler ${NATIVE_FROM:-not named}."
+  echo "\`okra\` in a command is the column's program."
+  echo
+  echo "Medians of $runs runs after one that warms the caches, the programs taking turns."
+  echo "\`repo list\` reads an index of 2,000 packages; \`skills add\` installs 50 local skills."
+  echo "Their output is compared too: each program printed the original's bytes."
   echo
   echo "Host: $(uname -sm), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores."
   echo "Load average (1, 5, 15 min) before $before, after $after."
   echo
-  echo "| Measure | TypeScript on Bun | Ergo | Original / Ergo |"
-  echo "| --- | ---: | ---: | ---: |"
-  awk -v r="$runtime" -v s="$source" -v b="$binary" 'BEGIN {
-    printf "| Installed size | %.1f MB (Bun %.1f, sources and packages %.1f) | %.1f MB | %.1fx |\n", (r + s) / 1e6, r / 1e6, s / 1e6, b / 1e6, (r + s) / b }'
+  echo "| Measure | Command | TypeScript on Bun | Ergo, Go route |$(extra "Ergo, native")"
+  echo "| --- | --- | ---: | ---: |$(extra "---:")"
+  echo "| Program to install (bytes) | \`stat -f %z FILE\`; for the original, the Bun binary and every file of src, node_modules and package.json | $((runtime + packages)) (Bun $runtime, the rest $packages) | $(bytes "$binary") |$(extra "$([ -z "$native" ] || bytes "$native")")"
   printf '%s' "$rows"
-} > ergo/MEASUREMENTS.md
-bunx oxfmt ergo/MEASUREMENTS.md > /dev/null
-cat ergo/MEASUREMENTS.md
+  echo "| Source lines | \`find REF/src -name '*.ts' -exec cat {} + \\| wc -l\`; \`find ergo -name '*.ergo' -exec cat {} + \\| wc -l\` (its tests and the parity entries are in it, the original's tests are not) | $old_lines | $new_lines |$(extra "$new_lines")"
+  echo "| Packages it depends on | folders with a package.json directly in a node_modules of REF; \`grep -c '^require' ergo/ergo.mod\` | $old_deps | $new_deps |$(extra "$new_deps")"
+} > ergo/MEASURE.md
+bunx oxfmt ergo/MEASURE.md > /dev/null
+cat ergo/MEASURE.md

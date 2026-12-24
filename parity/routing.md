@@ -121,8 +121,8 @@ argv and folder, and each launchctl call compare byte for byte, except:
   so the port gives Bun's instant or Bun's refusal there too.
   `parity/until.ts` holds these rules over seeded texts in nine zones,
   including local wall clocks within 15 hours of both edges of the range.
-  Zone data: the port reads the host's zoneinfo first, then the tzdata the
-  binary carries (Go 2026c, carried by `import go time/tzdata` in its main), so a zone the
+  Zone data: the port reads only the tzdata the binary carries
+  (std's IANA copy, 2026c, bound in its main), so a zone the
   host lacks (`America/Godthab` on hosts without backward names) still
   loads; Bun reads ICU's data (ICU 78.3). The same instant holds where the
   two data sets agree. Measured on this host (`O6/r3-tzcmp-*.txt` in the run

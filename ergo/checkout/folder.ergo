@@ -22,7 +22,7 @@ func IsClone(f Folder, path string) bool    { with f.host { gitexec.IsRepo(path)
 func Describe(f Folder, path string) string { with f.host { gitexec.Describe(path) } }
 func Measure(f Folder, path string) int     { with f.host { cachefile.Size(path) } }
 
-func Download(f Folder, spec repo.Spec, path string) fails repo.FetchFailed needs go.Foreign | Ambient {
+func Download(f Folder, spec repo.Spec, path string) fails repo.FetchFailed {
 	with f.host {
 		cachefile.Ensure(filepath.Dir(path))
 		registryhttp.Fetch(f.transport, spec, path) catch {
@@ -42,7 +42,7 @@ func Refresh(f Folder, path string) fails repo.RefreshRefused {
 }
 
 // Drop leaves a tree the host will not remove, as the reference does.
-func Drop(f Folder, path string) needs go.Foreign | Ambient {
+func Drop(f Folder, path string) {
 	with f.host {
 		cachefile.Remove(path) catch {
 		case cachefile.RemoveFailed:
@@ -50,7 +50,7 @@ func Drop(f Folder, path string) needs go.Foreign | Ambient {
 	}
 }
 
-func Clear(f Folder) needs go.Foreign | Ambient {
+func Clear(f Folder) {
 	with f.host {
 		cachefile.Clear(f.dir) catch {
 		case cachefile.RemoveFailed:

@@ -92,8 +92,8 @@ func parse(text string) answer fails jsview.Invalid {
 	case Some[json.Value] as d:
 		match d.Value {
 		case json.Null:
-		case other:
-			for item in try jsview.Items(other) {
+		case _:
+			for item in try jsview.Items(d.Value) {
 				let name = match try jsview.OptionalText(item, "display_name") {
 				case Some[string] as n:
 					n.Value

@@ -1,4 +1,5 @@
 import exec
+import filepath
 import flag
 import fs
 import http
@@ -6,10 +7,10 @@ import io
 import okraport/image
 import okraport/imagehttp
 import okraport/keys
+import okraport/workdir
 import os
 import strings
 import time
-import go path/filepath
 
 let imagePromptArg = flag.OptionalArg("prompt", "Text description of the image to generate")
 let imageOutFlag = flag.String("out", "", "Output file path").WithAlias("o").Repeated()
@@ -90,7 +91,7 @@ func warnSize(size string, data string) needs io.Stderr {
 		}
 	}
 }
-func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | http.Network | keys.Store | time.Clock | Scheduler | exec.Runner | go.Foreign {
+func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | http.Network | keys.Store | time.Clock | Scheduler | exec.Runner {
 	let prompt = match c.Prompt {
 	case Some[string] as p:
 		p.Value
@@ -140,10 +141,7 @@ func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs f
 	case Some[string] as o:
 		o.Value
 	case None:
-		filepath.Abs(image.Slug(prompt) + "." + c.Format) catch {
-		case _:
-			image.Slug(prompt) + "." + c.Format
-		}
+		filepath.AbsFrom(workdir.Cwd(), image.Slug(prompt)+"."+c.Format)
 	}
 	let dir = filepath.Dir(out)
 	fs.Writes.MkdirAll(dir) catch {

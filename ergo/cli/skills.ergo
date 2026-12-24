@@ -8,6 +8,7 @@ import okraport/repo
 import okraport/skillfile
 import okraport/skills
 import okraport/skillsh
+import okraport/workdir
 import prompt
 import strings
 import tasks
@@ -23,7 +24,7 @@ type SkillsCommand = ListSkills{} | SearchSkills{Query string} | AddSkills{Sourc
 type SkillsSetup { Dir string, Home string, Hub github.Hub, Search []skillsh.Rewrite }
 
 // RunSkills runs one skills command.
-func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal | go.Foreign | Ambient {
+func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal {
 	match c {
 	case ListSkills:
 		try listSkills(setup)
@@ -53,8 +54,6 @@ func saveOrFail(l skills.Lock) fails skills.Failed needs skills.Locks {
 }
 
 func isoNow() string needs time.Clock { repo.Iso(time.Clock.Now()) }
-
-func cwd() string needs go.Foreign | Ambient { skillfile.Cwd() }
 
 func readText(path string) Option[string] needs fs.Files {
 	let text = fs.Files.ReadFile(path) catch {
@@ -138,8 +137,8 @@ func isDir(path string) bool needs fs.Files {
 // when it holds SKILL.md, else the first of skills/, skill/ and the folder
 // whose child folders hold one. Declared difference: children are read in
 // name order, where the reference reads directory order.
-func localCandidates(setup SkillsSetup, input string) []localCandidate fails skills.Failed needs fs.Files | go.Foreign | Ambient {
-	let abs = skills.Resolve(cwd(), skills.ExpandHome(input, setup.Home))
+func localCandidates(setup SkillsSetup, input string) []localCandidate fails skills.Failed needs fs.Files | os.Process {
+	let abs = skills.Resolve(workdir.Cwd(), skills.ExpandHome(input, setup.Home))
 	if !skillfile.Exists(abs) { return skills.NoSkills("Path not found: " + abs) }
 	let root = abs + "/SKILL.md"
 	if skillfile.Exists(root) {
@@ -180,7 +179,7 @@ func localCandidates(setup SkillsSetup, input string) []localCandidate fails ski
 
 // ---- remove
 
-func removeByName(setup SkillsSetup, name string) fails skills.Failed needs skills.Locks | fs.Files | io.Stdout | io.Stderr | go.Foreign | Ambient {
+func removeByName(setup SkillsSetup, name string) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr {
 	let folder = skills.Join([]string{setup.Dir, name})
 	if skillfile.Exists(folder) {
 		skillfile.RemoveTree(folder)
@@ -191,7 +190,7 @@ func removeByName(setup SkillsSetup, name string) fails skills.Failed needs skil
 	io.Stdout.Println("  Removed: " + name)
 }
 
-func removeOne(setup SkillsSetup, input string) fails skills.Failed needs skills.Locks | fs.Files | io.Stdout | io.Stderr | go.Foreign | Ambient {
+func removeOne(setup SkillsSetup, input string) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr | os.Process {
 	match skills.ParseSource(input) {
 	case skills.LocalPath as l:
 		let names = try localCandidates(setup, l.Path)
@@ -215,7 +214,7 @@ func contains(xs []string, x string) bool {
 	false
 }
 
-func removeSkills(setup SkillsSetup, names []string) fails skills.Failed needs skills.Locks | fs.Files | io.Stdout | io.Stderr | go.Foreign | Ambient {
+func removeSkills(setup SkillsSetup, names []string) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | io.Stdout | io.Stderr | os.Process {
 	for n in names {
 		if len(names) > 1 { io.Stdout.Println("\n— " + n + " —") }
 		try removeOne(setup, n)
@@ -310,7 +309,7 @@ func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched 
 	incoming{Files: files, Moved: None}
 }
 
-func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign | Ambient {
+func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler {
 	let folder = skills.Join([]string{setup.Dir, named.Name})
 	let installed = if skillfile.Exists(folder) { skillfile.Walk(folder, true) } else { []skills.File{} }
 	let current = skills.Hash(installed)
@@ -331,7 +330,7 @@ func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) s
 
 func printJSON(r skills.Report) needs io.Stdout { io.Stdout.Println(skills.ReportJSON(r)) }
 
-func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr | go.Foreign | Ambient {
+func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed needs skills.Locks | fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
 	let lock = try lockOrFail()
 	let entries = skills.Entries(lock)
 	if len(entries) == 0 {
@@ -343,7 +342,7 @@ func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed needs s
 		return
 	}
 	io.Stderr.Eprintln("Checking \(len(entries)) skill(s)...\n")
-	let results = tasks.Transform(entries, 5, func(n skills.Named) skills.Result needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | io.Stderr | go.Foreign | Ambient {
+	let results = tasks.Transform(entries, 5, func(n skills.Named) skills.Result needs fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler | io.Stderr {
 		let outcome = updateOne(setup, n, c.DryRun, c.Force)
 		io.Stderr.Eprintln(skills.ProgressLine(n.Name, skills.Status(outcome, c.DryRun)))
 		skills.Result{Name: n.Name, Entry: n.Entry, Outcome: outcome}

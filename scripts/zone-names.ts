@@ -1,6 +1,7 @@
 // Generates ergo/localzone/names.ergo: the TZ names the port reads, as Bun
-// reads them. A name is a zone only if the tzdata the binary carries (Go's
-// lib/time/zoneinfo.zip, the timetzdata build tag) has it, or if Bun's ICU
+// reads them. A name is a zone only if Go's lib/time/zoneinfo.zip has it
+// (the binary carries std's IANA copy, and localzone/tests.ergo holds that
+// to have every name here), or if Bun's ICU
 // reads it as a zone that the carried tzdata has (an ICU alias such as PST
 // or US/Pacific-New). Each alias is measured: Bun runs with TZ=<alias> and
 // with TZ=<target>, and the offsets of local wall clocks (12:00 on the 1st

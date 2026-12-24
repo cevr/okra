@@ -19,7 +19,7 @@ original's wider temporary file permissions are not copied.
 Repo (O2): the domain package repo owns specs (only Parse makes one from
 text), the index with its Catalog contract and LoadSeesSave law, and the
 JavaScript text rules the output depends on. cachefile implements Catalog over
-metadata.json and owns the cache tree (removal through Go's os.RemoveAll, which
+metadata.json and owns the cache tree (removal is package tree's, which
 never follows a link out of the cache). gitexec runs git and registryhttp
 fetches npm, PyPI and crates.io documents and tarballs, both through std
 contracts (exec.Runner, http.Network) that only main binds.
@@ -29,9 +29,8 @@ Clean, Path) with its laws, and repo.Cache, its one provider, over Catalog,
 Checkouts (package checkout is the host's, memory the laws'), Progress and a
 clock. cli/repo.ergo calls the Api and prints. `okra mcp` serves the same
 operations as Model Context Protocol tools on standard input and output.
-repo/repoapi, repo/repocli and repo/repomcp are written by `ergo gen api`,
-`gen cli` and `gen mcp repo.Repos` and never by hand; no binary hosts repocli
-yet, since the command line prints more than it can say. cmd/okra-parity is a second entry that sends registry URLs
+repo/repoapi and repo/repomcp are written by `ergo gen api` and
+`gen mcp repo.Repos` and never by hand. cmd/okra-parity is a second entry that sends registry URLs
 to one loopback fake and can reach no other origin.
 
 Effect intent (repo): Context.Service layers become std contracts bound in main

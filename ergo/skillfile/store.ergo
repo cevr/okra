@@ -1,8 +1,8 @@
 import filepath
 import fs
-import go os
 import okraport/repo
 import okraport/skills
+import okraport/tree
 import strings
 
 // The skills folder: installed skill folders and .skill-lock.json.
@@ -135,19 +135,10 @@ func walkInto(path string, prefix string, hidden bool) []skills.File needs fs.Fi
 	out
 }
 
-// RemoveTree removes path and everything under it through Go's
-// os.RemoveAll, which removes a link and never what it points at.
-func RemoveTree(path string) needs go.Foreign | Ambient {
-	os.RemoveAll(path) catch {
-	case go.Error:
-	}
-}
-
-// Cwd is the working folder through Go's os.Getwd, "." when it fails.
-func Cwd() string needs go.Foreign | Ambient {
-	os.Getwd() catch {
-	case go.Error:
-		"."
+// RemoveTree removes path and everything under it; what the host keeps stays.
+func RemoveTree(path string) needs fs.Files | fs.Writes {
+	tree.Remove(path) catch {
+	case tree.Kept:
 	}
 }
 
@@ -169,7 +160,7 @@ func Install(dir string, name string, files []skills.File) needs fs.Writes {
 }
 
 // Sync replaces dir/name with files.
-func Sync(dir string, name string, files []skills.File) needs fs.Files | fs.Writes | go.Foreign | Ambient {
+func Sync(dir string, name string, files []skills.File) needs fs.Files | fs.Writes {
 	let folder = filepath.Join([]string{dir, name})
 	if Exists(folder) { RemoveTree(folder) }
 	Install(dir, name, files)

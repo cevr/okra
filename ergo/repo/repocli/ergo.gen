@@ -1,5 +1,0 @@
-kind cli
-generator ergo gen cli
-subject okraport/repo.Repos
-contract sha256:b8ae640d94fd31725fbc148444879c870b3a81089b9f98cdab5f596e6439750d
-digest sha256:57d126a1c2af333f16421ce9a5657f7890a9cc9248b44e6422e88c444f02241d

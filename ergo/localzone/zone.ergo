@@ -1,15 +1,17 @@
-import go os
-import go strings
-import go time
+import fs
+import os
+import strings
+import time
+import tz
 
 // Read is the Unix time in milliseconds of a local wall clock time (its
 // fields counted as UTC milliseconds) in the zone TZ names (Zone, Instant),
 // or None when TZ names no carried zone.
-func Read(wall int64) Option[int64] needs go.Foreign | Ambient {
+func Read(wall int64) Option[int64] needs os.Process | fs.Files | tz.Zones {
 	match Zone() {
 	case None:
 		None
-	case Some[go.Ref[time.Location]] as z:
+	case Some[tz.Zone] as z:
 		Some[int64]{Value: Instant(z.Value, wall)}
 	}
 }
@@ -25,38 +27,41 @@ func Read(wall int64) Option[int64] needs go.Foreign | Ambient {
 //     localtime), or an ICU id with no data (SystemV/EST5). Bun reads each
 //     of these as UTC, on every host; the port refuses a local time there
 //     (declared).
-// The data of a carried name is read from the host's zoneinfo first, then
-// from the carried tzdata (time.LoadLocation; `import go time/tzdata` in
-// each main).
-func Zone() Option[go.Ref[time.Location]] needs go.Foreign | Ambient {
-	let (tz, set) = os.LookupEnv("TZ")
-	if !set || !olsonShaped(tz) { return Host() }
-	let name = match Carried(tz) {
+// The data of a carried name is the program's own (tz.Zones, which each
+// main binds to std's IANA copy), so it is the same on every host.
+func Zone() Option[tz.Zone] needs os.Process | fs.Files | tz.Zones {
+	let asked = match os.Process.Getenv("TZ") {
+	case None:
+		return Some[tz.Zone]{Value: Host()}
+	case Some[string] as v:
+		v.Value
+	}
+	if !olsonShaped(asked) { return Some[tz.Zone]{Value: Host()} }
+	let name = match Carried(asked) {
 	case None:
 		return None
 	case Some[string] as c:
 		c.Value
 	}
-	let loc = time.LoadLocation(name) catch {
-	case go.Error:
+	let loaded = tz.Zones.Load(name) catch {
+	case tz.UnknownZone:
 		return None
 	}
-	Some[go.Ref[time.Location]]{Value: loc}
+	Some[tz.Zone]{Value: loaded}
 }
 
 // Host is the host's own zone: the zone data in the file /etc/localtime,
-// read here because Go's time.Local reads TZ first. It is UTC when that
-// file is missing or holds no zone data, as Go's time.Local is.
-func Host() Option[go.Ref[time.Location]] needs go.Foreign | Ambient {
-	let data = os.ReadFile("/etc/localtime") catch {
-	case go.Error:
-		return time.FixedZone("UTC", 0)
+// whatever TZ says. It is UTC when that file is missing or holds no zone
+// data.
+func Host() tz.Zone needs fs.Files {
+	let data = fs.Files.ReadFile("/etc/localtime") catch {
+	case _:
+		return tz.UTC()
 	}
-	let loc = time.LoadLocationFromTZData("Local", data) catch {
-	case go.Error:
-		return time.FixedZone("UTC", 0)
+	tz.FromTZif("Local", data) catch {
+	case tz.BadData:
+		tz.UTC()
 	}
-	Some[go.Ref[time.Location]]{Value: loc}
 }
 
 // Carried is the carried tzdata name that Bun's ICU reads TZ as, or None
@@ -120,12 +125,10 @@ func olsonShaped(tz string) bool {
 }
 
 // Offset is the zone's offset east of UTC, in seconds, at a Unix time in
-// milliseconds, as JavaScript's Date reads a date-time with no zone. std
-// time has no local zone at the pin (ergo-gaps: local zone).
-func Offset(loc go.Ref[time.Location], ms int64) int needs go.Foreign {
+// milliseconds, as JavaScript's Date reads a date-time with no zone.
+func Offset(zone tz.Zone, ms int64) int {
 	let sec = if ms < 0 && ms%1000 != 0 { ms/1000 - 1 } else { ms / 1000 }
-	let (_, offset) = time.Unix(sec, 0).In(loc).Zone()
-	offset
+	tz.OffsetAt(zone, time.Unix(sec, 0)).Seconds
 }
 
 let day = int64(86400000)
@@ -138,7 +141,7 @@ let day = int64(86400000)
 // time.Date leaves both cases unspecified, so the rule is written here.
 // The offsets a day before and after are the candidates: a zone changes
 // its offset at most once in two days.
-func Instant(loc go.Ref[time.Location], wall int64) int64 needs go.Foreign {
+func Instant(loc tz.Zone, wall int64) int64 {
 	let before = Offset(loc, wall-day)
 	let after = Offset(loc, wall+day)
 	let early = wall - int64(before)*1000

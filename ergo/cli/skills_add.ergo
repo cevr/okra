@@ -6,6 +6,8 @@ import okraport/github
 import okraport/skillfile
 import okraport/skills
 import okraport/skillsh
+import okraport/workdir
+import os
 import prompt
 import strings
 import tasks
@@ -47,7 +49,7 @@ func fallbackName(skillDir string, repo string) string {
 
 func skillMdPathFor(skillDir string) string { if skillDir == "" { "SKILL.md" } else { skillDir + "/SKILL.md" } }
 
-func installFromRepo(setup SkillsSetup, i FromRepo) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign | Ambient {
+func installFromRepo(setup SkillsSetup, i FromRepo) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler {
 	let files = try github.FetchSkillDir(setup.Hub, i.Owner, i.Repo, i.SkillDir, orDefault(i.Ref))
 	let mut fm Option[skills.Frontmatter] = None
 	for f in files {
@@ -63,8 +65,8 @@ func installFromRepo(setup SkillsSetup, i FromRepo) Added fails skills.Failed ne
 	Added{Name: name, Source: i.Source, SkillPath: skillMdPathFor(i.SkillDir), Ref: i.Ref, Hash: skills.Hash(files)}
 }
 
-func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed needs fs.Files | fs.Writes | go.Foreign | Ambient {
-	let abs = skills.Resolve(cwd(), path)
+func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed needs fs.Files | os.Process | fs.Writes {
+	let abs = skills.Resolve(workdir.Cwd(), path)
 	let md = abs + "/SKILL.md"
 	if !skillfile.Exists(md) { return skills.NoSkills("No SKILL.md found in " + abs) }
 	let files = skillfile.Walk(abs, false)
@@ -84,13 +86,13 @@ func installFromFolder(setup SkillsSetup, path string) Added fails skills.Failed
 
 // installFromWeb writes the skill file fetched while planning: the
 // response was a skill file, so nothing is fetched twice.
-func installFromWeb(setup SkillsSetup, w FromWeb) Added needs fs.Files | fs.Writes | go.Foreign | Ambient {
+func installFromWeb(setup SkillsSetup, w FromWeb) Added needs fs.Files | fs.Writes {
 	let files = webFiles(w.Skill.Content)
 	skillfile.Sync(setup.Dir, w.Skill.Name, files)
 	Added{Name: w.Skill.Name, Source: w.URL, SkillPath: "SKILL.md", Ref: None, Hash: skills.Hash(files)}
 }
 
-func runInstall(setup SkillsSetup, i Install) Added fails skills.Failed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | go.Foreign | Ambient {
+func runInstall(setup SkillsSetup, i Install) Added fails skills.Failed needs fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler {
 	match i {
 	case FromRepo as r:
 		try installFromRepo(setup, r)
@@ -237,7 +239,7 @@ func planRepoSkill(setup SkillsSetup, owner string, repo string, skill string) [
 	return skills.NotFound("Skill not found: " + skill)
 }
 
-func planFolder(setup SkillsSetup, l skills.LocalPath, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | go.Foreign | io.Stderr | term.Terminal | Ambient {
+func planFolder(setup SkillsSetup, l skills.LocalPath, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | os.Process | io.Stderr | term.Terminal {
 	let mut choices = []choice{}
 	for c in try localCandidates(setup, l.Path) { choices = choices.Append(choice{Name: c.Name, Install: FromFolder{Path: c.Path}, Installed: contains(have.Names, skills.Kebab(c.Name))}) }
 	try choose("Select skills to install from "+l.Path, choices)
@@ -273,7 +275,7 @@ func planSearch(setup SkillsSetup, query string) []plan fails skills.Failed need
 	}
 }
 
-func planSource(setup SkillsSetup, input string, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | http.Network | exec.Runner | io.Stderr | Scheduler | go.Foreign | term.Terminal | Ambient {
+func planSource(setup SkillsSetup, input string, have installedIndex) []plan fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs fs.Files | os.Process | http.Network | exec.Runner | io.Stderr | Scheduler | term.Terminal {
 	match skills.ParseSource(input) {
 	case skills.GitHubRepo as g:
 		try planRepo(setup, g, have)
@@ -293,7 +295,7 @@ type keyed { Key string, Install Install }
 type sourceNote { Source string, Note string }
 type installed { Key string, Added Option[Added], Note string }
 
-func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr | go.Foreign | term.Terminal | Ambient {
+func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed needs skills.Locks | fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr | term.Terminal {
 	let have = try loadInstalled(setup)
 	let mut items = []keyed{}
 	let mut seen = Map[string, int]{}
@@ -320,7 +322,7 @@ func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | prompt
 		if len(planFailures) == 0 { io.Stdout.Println("Nothing to install.") }
 		return
 	}
-	let results = tasks.Transform(items, 5, func(k keyed) installed needs fs.Files | fs.Writes | http.Network | exec.Runner | Scheduler | io.Stderr | go.Foreign | Ambient {
+	let results = tasks.Transform(items, 5, func(k keyed) installed needs fs.Files | os.Process | fs.Writes | http.Network | exec.Runner | Scheduler | io.Stderr {
 		let done = runInstall(setup, k.Install) catch {
 		case skills.Failed as f:
 			io.Stderr.Eprintln(skills.ProgressLine(k.Key, "failed"))

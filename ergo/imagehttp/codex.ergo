@@ -1,3 +1,4 @@
+import filepath
 import base64
 import fs
 import http
@@ -5,10 +6,9 @@ import json
 import okraport/image
 import okraport/jsview
 import strings
-import go path/filepath
 
 type Auth { Token string, Account string, Version string }
-func readAuth(home string) Auth fails image.Failed needs fs.Files | go.Foreign {
+func readAuth(home string) Auth fails image.Failed needs fs.Files {
 	let path = filepath.Join([]string{home, ".codex/auth.json"})
 	let text = fs.Files.ReadFile(path) catch {
 	case fs.NotFound:
@@ -51,8 +51,8 @@ func versionOf(text string) Option[string] fails jsview.Invalid {
 		match v.Value {
 		case json.Null:
 			None
-		case other:
-			Some[string]{Value: try jsview.Text(other)}
+		case _:
+			Some[string]{Value: try jsview.Text(v.Value)}
 		}
 	}
 }
@@ -101,8 +101,8 @@ func completeImage(text string) string fails image.Failed | jsview.Invalid {
 			match result.Value {
 			case json.Null:
 				return image.Fail("NO_IMAGE", "Backend returned an empty image result.")
-			case other:
-				found = Some[string]{Value: try decode64(try jsview.Text(other), true)}
+			case _:
+				found = Some[string]{Value: try decode64(try jsview.Text(result.Value), true)}
 			}
 		}
 	}
@@ -113,7 +113,7 @@ func completeImage(text string) string fails image.Failed | jsview.Invalid {
 		return image.Fail("NO_IMAGE", "Backend returned no image. Try rephrasing the prompt.")
 	}
 }
-func Codex(setup Setup, input image.Input, home string) string fails image.Failed needs fs.Files | http.Network | go.Foreign {
+func Codex(setup Setup, input image.Input, home string) string fails image.Failed needs fs.Files | http.Network {
 	let auth = try readAuth(home)
 	let r = try send("Image generation failed: ", setup.Codex+"/responses", request(input), []http.Field{
 		http.Field{Name: "Authorization", Value: "Bearer " + auth.Token},
@@ -145,7 +145,7 @@ func codexError(r http.Response, url string) string {
 	out
 }
 
-func Candidates(setup Setup, input image.Input, models []string, home string) string fails image.Failed needs fs.Files | http.Network | go.Foreign {
+func Candidates(setup Setup, input image.Input, models []string, home string) string fails image.Failed needs fs.Files | http.Network {
 	let mut last = image.Failed{Code: "NO_IMAGE", Message: "Backend returned no image. Try rephrasing the prompt."}
 	for model in models {
 		let attempt = image.Input{Prompt: input.Prompt, Model: model, Size: input.Size, Format: input.Format, Quality: input.Quality, Background: input.Background, Count: input.Count, Refs: input.Refs, Mask: input.Mask, Fidelity: input.Fidelity}
