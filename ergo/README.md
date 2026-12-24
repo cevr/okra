@@ -79,6 +79,13 @@ Scheduler on a fake agent's readiness FIFO, checks both partial files while
 the child runs, then checks its TERM trap's status 37. The reference's sink
 race may require a reference-only retry; a port run is never retried.
 
+Measurements: `ergo/measure.sh` writes `ergo/MEASUREMENTS.md`, okra's last
+TypeScript commit against this binary. The live reference:
+`bun parity/reference.ts DIR` makes that commit runnable, `bun parity/help.ts
+--reference=DIR` compares every command's help with it, and `bun parity/repo.ts
+--reference=DIR` runs it beside the port. On macOS repo needs the live
+reference: its records hold the sizes git's files have on Linux.
+
 Build and routing: `parity/routing.md`. Run `bun parity/run.ts --seed=42` to
 check the native sessions against the TypeScript CLI's recorded ones
 (`parity/frozen`). Every case owns its fixture store; no real keys/tokens are
