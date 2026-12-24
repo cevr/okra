@@ -39,14 +39,36 @@ for i in $(seq 1 50); do
   { printf -- '---\nname: skill-%s\ndescription: Fixture skill %s\n---\n' "$i" "$i"; seq 1 200; } > "$work/skills-source/skill-$i/SKILL.md"
 done
 
+# A cache for clean: 600 checkouts of two files, 300 of them long unused.
+awk -v dir="$work/clean-home/.cache/repo" -v made="$work/clean-cache" 'BEGIN {
+  printf "{\"version\":1,\"repos\":["
+  for (i = 0; i < 600; i++) {
+    printf "%s{\"spec\":{\"registry\":\"github\",\"name\":\"o/r%d\"},\"fetchedAt\":\"2026-01-01T00:00:00.000Z\",\"lastAccessedAt\":\"%s-01-01T00:00:00.000Z\",\"sizeBytes\":2,\"path\":\"%s/o/r%d\"}", (i ? "," : ""), i, (i % 2 ? "2020" : "2099"), dir, i
+    folders = folders " " made "/o/r" i "/d"
+  }
+  print "]}"
+  system("mkdir -p" folders)
+}' > "$work/clean-index.json"
+for folder in "$work"/clean-cache/o/*; do echo x > "$folder/a"; echo x > "$folder/d/b"; done
+mv "$work/clean-index.json" "$work/clean-cache/metadata.json"
+stale_cache() {
+  rm -rf "$work/clean-home"
+  mkdir -p "$work/clean-home/.cache"
+  cp -cR "$work/clean-cache" "$work/clean-home/.cache/repo"
+}
+
 list=(repo list --json)
 add=(skills add "${sources[@]}")
 
 # once PROGRAM... : runs it in a fresh skills folder; prints seconds and peak bytes.
+# prepare runs first, untimed, and home is the program's HOME.
+home=$work/home
+prepare=:
 once() {
+  $prepare
   rm -rf "$work/installed"
   mkdir "$work/installed"
-  env -i PATH="$PATH" HOME="$work/home" SKILLS_DIR="$work/installed" NO_COLOR=1 TERM=dumb \
+  env -i PATH="$PATH" HOME="$home" SKILLS_DIR="$work/installed" NO_COLOR=1 TERM=dumb \
     /usr/bin/time -l perl -MTime::HiRes=time -e '
       my $log = shift; my $start = time;
       my $pid = fork; if (!$pid) { exec @ARGV or die }
@@ -101,6 +123,9 @@ before=$(sysctl -n vm.loadavg | tr -d '{}' | xargs)
 compare "--help" --help
 compare "repo list --json" "${list[@]}"
 compare "skills add DIR..." "${add[@]}"
+home=$work/clean-home
+prepare=stale_cache
+compare "repo clean --days 30" repo clean --days 30
 after=$(sysctl -n vm.loadavg | tr -d '{}' | xargs)
 
 runtime=$(bytes "$bun")
@@ -123,8 +148,9 @@ extra() { [ -z "$native" ] || printf ' %s |' "$1"; }
   echo "\`okra\` in a command is the column's program."
   echo
   echo "Medians of $runs runs after one that warms the caches, the programs taking turns."
-  echo "\`repo list\` reads an index of 2,000 packages; \`skills add\` installs 50 local skills."
-  echo "The output of those two is compared with the original's, byte for byte; \`--help\` is not, its layout differs."
+  echo "\`repo list\` reads an index of 2,000 packages; \`skills add\` installs 50 local skills;"
+  echo "\`repo clean --days 30\` has 600 cached repositories of two files and deletes 300."
+  echo "The output of those three is compared with the original's, byte for byte; \`--help\` is not, its layout differs."
   echo
   echo "Host: $(uname -sm), $(sysctl -n machdep.cpu.brand_string), $(sysctl -n hw.ncpu) cores."
   echo "Load average (1, 5, 15 min) before $before, after $after."

@@ -124,6 +124,14 @@ jobs:
           bun parity/mcp.ts
           (cd ergo && for kind in api mcp; do "$ERGO" gen $kind --check repo.Repos; done)
 
+      # Against the live TypeScript source: its last commit, from this history.
+      - name: command lines and a disk that refuses
+        run: |
+          git fetch --depth=1 origin c30423b307a5477b43e1b2a74232bc2927f545e9
+          bun parity/reference.ts "$OKRA_PARITY_SCRATCH/reference"
+          bun parity/argv.ts --seed=42 "--reference=$OKRA_PARITY_SCRATCH/reference"
+          bun parity/disk.ts "--reference=$OKRA_PARITY_SCRATCH/reference"
+
       - name: skills
         run: |
           bun parity/skills.ts --seed=42

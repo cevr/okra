@@ -30,10 +30,12 @@ echo "| --- | ---: | --- |"
 for seed in 42 7; do
   row 'EXIT: ' bun parity/run.ts --seed=$seed
   row 'EXIT: ' bun parity/repo.ts --seed=$seed "--reference=$reference"
+  row 'command lines' bun parity/argv.ts --seed=$seed "--reference=$reference"
   for suite in skills image counsel schedule; do row 'EXIT: ' bun parity/$suite.ts --seed=$seed; done
 done
 row 'EXIT: ' bun parity/until.ts --seed=42
 row 'EXIT: ' bun parity/help.ts "--reference=$reference"
+row 'cases the same' bun parity/disk.ts "--reference=$reference"
 for suite in mcp skills-web counsel-stream schedule-stream launcher; do row . bun parity/$suite.ts; done
 echo
 # ergo takes packages, not a module root, so each line is one command over them.
