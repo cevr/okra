@@ -78,8 +78,10 @@ Scheduler on a fake agent's readiness FIFO, checks both partial files while
 the child runs, then checks its TERM trap's status 37. The reference's sink
 race may require a reference-only retry; a port run is never retried.
 
-Measurements: `ergo/measure.sh` writes `ergo/MEASUREMENTS.md`, okra's last
-TypeScript commit against this binary. The live reference:
+Measurements: `ergo/agree.sh` runs every differential and Ergo check, and
+`ergo/measure.sh` writes `ergo/MEASURE.md` from it and from timed runs against
+okra's last TypeScript commit. What Ergo lacked or refused is in `ergo/GAPS.md`;
+`cmd/crash` and `cmd/crash-std` are its programs for the native crash, not okra's. The live reference:
 `bun parity/reference.ts DIR` makes that commit runnable, `bun parity/help.ts
 --reference=DIR` compares every command's help with it, and `bun parity/repo.ts
 --reference=DIR` runs it beside the port. On macOS repo needs the live

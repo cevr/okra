@@ -7,7 +7,7 @@
 #   ERGO=/path/to/ergo bun run build && ergo/measure.sh [REFERENCE_DIR]
 #
 # REFERENCE_DIR is made by `bun parity/reference.ts DIR` when it is not there.
-# NATIVE=FILE adds a column for the native image, built apart with
+# AGREE=FILE appends what ergo/agree.sh printed. NATIVE=FILE adds a column for the native image, built apart with
 # `ERGO_STD=<checkout>/std ergo-self build -o FILE ./cmd/okra` in ergo/, and
 # NATIVE_FROM names the compiler commit it came from.
 set -euo pipefail
@@ -106,7 +106,7 @@ runtime=$(bytes "$bun")
 packages=$(bytes "$reference/src" "$reference/package.json" "$reference/node_modules")
 commit=$(sed -n 's/^export const lastTypeScript = "\(.......\).*/\1/p' parity/reference.ts)
 old_lines=$(find "$reference/src" -name '*.ts' -exec cat {} + | wc -l | xargs)
-new_lines=$(find ergo -name '*.ergo' -exec cat {} + | wc -l | xargs)
+new_lines=$(find ergo -name '*.ergo' ! -path '*/crash*' -exec cat {} + | wc -l | xargs)
 old_deps=$(find "$reference/node_modules" -path '*/node_modules/*' -name package.json -print |
   grep -cE '/node_modules/(@[^/]+/)?[^/]+/package.json$')
 new_deps=$(grep -c '^require' ergo/ergo.mod || true)
@@ -132,8 +132,17 @@ extra() { [ -z "$native" ] || printf ' %s |' "$1"; }
   echo "| --- | --- | ---: | ---: |$(extra "---:")"
   echo "| Program to install (bytes) | \`stat -f %z FILE\`; for the original, the Bun binary and every file of src, node_modules and package.json | $((runtime + packages)) (Bun $runtime, the rest $packages) | $(bytes "$binary") |$(extra "$([ -z "$native" ] || bytes "$native")")"
   printf '%s' "$rows"
-  echo "| Source lines | \`find REF/src -name '*.ts' -exec cat {} + \\| wc -l\`; \`find ergo -name '*.ergo' -exec cat {} + \\| wc -l\` (its tests and the parity entries are in it, the original's tests are not) | $old_lines | $new_lines |$(extra "$new_lines")"
+  echo "| Source lines | \`find REF/src -name '*.ts' -exec cat {} + \\| wc -l\`; \`find ergo -name '*.ergo' ! -path '*/crash*' -exec cat {} + \\| wc -l\` (its tests and the parity entries are in it, the original's tests are not) | $old_lines | $new_lines |$(extra "$new_lines")"
   echo "| Packages it depends on | folders with a package.json directly in a node_modules of REF; \`grep -c '^require' ergo/ergo.mod\` | $old_deps | $new_deps |$(extra "$new_deps")"
+  if [ -n "${AGREE:-}" ]; then
+    echo
+    echo "## Agreement and checks"
+    echo
+    echo "Printed by \`ergo/agree.sh REF\` for the Go-route binary; every suite compares output, status and files."
+    echo
+    cat "$AGREE"
+  fi
+  if [ -f ergo/measure-notes.md ]; then echo; cat ergo/measure-notes.md; fi
 } > ergo/MEASURE.md
 bunx oxfmt ergo/MEASURE.md > /dev/null
 cat ergo/MEASURE.md
