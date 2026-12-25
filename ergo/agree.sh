@@ -37,11 +37,14 @@ row 'EXIT: ' bun parity/until.ts --seed=42
 row 'EXIT: ' bun parity/help.ts "--reference=$reference"
 row 'cases the same' bun parity/disk.ts "--reference=$reference"
 row 'INTERRUPTED EXIT' bun parity/interrupted.ts
+row 'SPELLING EXIT' bun parity/spelling.ts
 row 'REMOVALS EXIT' bun parity/removals.ts
+row 'MUTANTS EXIT' bun parity/removals-mutants.ts
 for suite in mcp skills-web counsel-stream schedule-stream launcher; do row . bun parity/$suite.ts; done
 echo
 # ergo takes packages, not a module root, so each line is one command over them.
-packages=$(find ergo -name '*.ergo' -exec dirname {} + | sort -u)
+# lack is a module of its own: programs that show what Ergo's std has not.
+packages=$(find ergo -name '*.ergo' -not -path 'ergo/lack/*' -exec dirname {} + | sort -u)
 each() { local p; for p in $packages; do "$ERGO" "$1" "$p" || return 1; done; }
 summary() {
   local name=$1 count=$2; shift 2

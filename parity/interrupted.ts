@@ -1172,7 +1172,7 @@ if (only === "race") {
       while (performance.now() < until) {
         let at: string | undefined;
         try {
-          at = [".", "old"]
+          at = ["old", "0-o0%2Fr0"]
             .flatMap((e) => list(area).map((room) => join(area, room, e, "d1")))
             .find((e) => existsSync(e));
         } catch {

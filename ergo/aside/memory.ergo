@@ -185,7 +185,7 @@ func planted(plan Plan) Memory {
 	m
 }
 
-let acts = []string{"a file more", "a file more below", "a file more in a new folder", "a write to an open file", "a file saved anew", "a file by the folder's name", "the folder made again", "a folder swapped for a link", "the folder swapped for a link", "a file in a folder's place", "a mode", "a file moved out", "another disk"}
+let acts = []string{"a file more", "a file more below", "a file more in a new folder", "a write to an open file", "a file saved anew", "a file by the folder's name", "the folder made again", "the folder made again and the old one changed", "a folder swapped for a link", "the folder swapped for a link", "a file in a folder's place", "a mode", "a file moved out", "another disk"}
 
 // act does it, and says whether it could.
 func act(m Memory, what string) bool {
@@ -208,6 +208,9 @@ func act(m Memory, what string) bool {
 	case "the folder made again":
 		if kid(m, its.Skills, "s") != 0 { return false }
 		added(m, added(m, its.Skills, "s", folderNode(493)), "mine", fileNode("his")) != 0
+	case "the folder made again and the old one changed":
+		if kid(m, its.Skills, "s") != 0 { return false }
+		added(m, added(m, its.Skills, "s", folderNode(493)), "new", fileNode("his new")) != 0 && added(m, its.Top, "mine", fileNode("his")) != 0
 	case "a folder swapped for a link":
 		if kid(m, its.Top, "d") == 0 { return false }
 		dropped(m, its.Top, "d")
@@ -315,6 +318,14 @@ test NothingOfHisIsLost {
 	}
 	assert lost == []string{}
 	assert tried > 300
+}
+
+// What was changed before okra took the folder is named, all of it, and back in place.
+test EveryChangeIsNamed {
+	let record = recorded()
+	let m = planted(Plan{Act: "", When: 0, Dead: 0})
+	assert act(m, "a file more") && act(m, "a file more below") && act(m, "a write to an open file") && act(m, "a mode")
+	assert removed(m, record, true) == Kept{As: "s", Changed: []string{"SKILL.md", "mine", "d/f", "d/deep/mine"}}
 }
 
 // Killed at any call and run again: all of okra's goes, and none of his that he
