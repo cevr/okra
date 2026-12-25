@@ -30,23 +30,28 @@ func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.
 	match c {
 	case ListSkills:
 		nameForeign(setup)
+		nameRefused(setup)
 		settleIfFree(setup)
 		try listSkills(setup)
 	case SearchSkills as s:
 		try searchSkills(setup, s.Query)
 	case AddSkills as a:
 		nameForeign(setup)
+		nameRefused(setup)
 		try addSkills(setup, a.Sources)
 	case RemoveSkills as r:
 		nameForeign(setup)
+		nameRefused(setup)
 		try inTurn(setup, func() fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr | os.Process { try removeSkills(setup, r.Names) })
 	case UpdateSkills as u:
 		if u.DryRun {
+			nameRefused(setup)
 			if staging.Pending(setup.Dir) { io.Stderr.Eprintln("An interrupted run left work in " + setup.Dir + "; the next add, update, remove or list finishes it.") }
 			try updateSkills(setup, u)
 			return
 		}
 		nameForeign(setup)
+		nameRefused(setup)
 		try inTurn(setup, func() fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr { try updateSkills(setup, u) })
 	}
 }
@@ -174,16 +179,27 @@ func localCandidates(setup SkillsSetup, input string) []localCandidate fails ski
 // ---- remove
 
 func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr {
+	if contains(refusedNames(), name) {
+		// No skill has such a name, so there is no folder to remove with it.
+		try saveOrFail(skills.DropRefused(try lockOrFail(), name))
+		io.Stdout.Println("  Removed from the lock only: " + skills.Quote(name))
+		return
+	}
 	let gone = try skills.Clear(setup.Dir, name)
 	if !skills.Was(gone) { io.Stderr.Eprintln("  Directory already removed, cleaning lock entry") }
 	let had = try lockOrFail()
 	try saveOrUndo(setup, skills.Forget(had, gone))
-	staging.Clear(setup.Dir)
+	skills.CloseRooms(setup.Dir)
 	if skills.Was(gone) && skills.Get(had, name) == None { io.Stderr.Eprintln("  Not in the lock: " + name + " (okra had not installed it)") }
 	io.Stdout.Println("  Removed: " + name)
 }
 
 func removeOne(setup SkillsSetup, input string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr | os.Process {
+	// A name that no skill can have may read as a path.
+	if contains(refusedNames(), input) {
+		try removeByName(setup, input)
+		return
+	}
 	match skills.ParseSource(input) {
 	case skills.LocalPath as l:
 		let names = try localCandidates(setup, l.Path)
@@ -347,6 +363,8 @@ func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) ski
 		Some[skills.Placed]{Value: try skills.Place(setup.Dir, named.Name, got.Files, from, true) catch {
 		case skills.NotOurs as n:
 			return skills.DiskRefused{Path: n.Path, Reason: "okra did not install it"}
+		case skills.Failed as f:
+			return notFetched{Reason: f.Message}
 		}}
 	}
 	skills.Changed{Moved: got.Moved, Installed: placed, NoBaseline: named.Entry.Hash == None}

@@ -18,6 +18,26 @@ func Hash(files []File) string {
 	"sha256:" + hex.Encode(sha256.Sum(strings.Join(parts, "")))
 }
 
+// wrote is one file okra writes in a skill's folder, as a room's note has it.
+type wrote { Path string, Size int, Digest string }
+
+// listed is files as the note has them; the last file of a path counts.
+func listed(files []File) []wrote {
+	let mut at = Map[string, int]{}
+	let mut out = []wrote{}
+	for f in files {
+		let w = wrote{Path: f.Path, Size: len(f.Content), Digest: hex.Encode(sha256.Sum(f.Content))}
+		match at.Get(f.Path) {
+		case Some[int] as i:
+			out[i.Value] = w
+		case None:
+			at[f.Path] = len(out)
+			out = out.Append(w)
+		}
+	}
+	out
+}
+
 // SameFiles is the reference's filesEqual: the same count, and each
 // installed path has the same bytes incoming (the last incoming file of a
 // path counts).

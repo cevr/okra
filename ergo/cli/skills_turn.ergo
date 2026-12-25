@@ -1,10 +1,12 @@
 import fs
+import filepath
 import io
 import okraport/skills
 import okraport/staging
 import os
 import scope
 import signal
+import strings
 import time
 
 // A command that changes the skills holds the skills folder's turn while it
@@ -36,21 +38,48 @@ func inTurn[R](setup SkillsSetup, body own func() fails skills.Failed | skills.D
 		try settle(setup)
 		return e
 	}
-	staging.Clear(setup.Dir)
+	skills.CloseRooms(setup.Dir)
 }
 
 // nameForeign names what only looks like okra's work, which no command changes.
 func nameForeign(setup SkillsSetup) needs fs.Files | staging.Ground | io.Stderr | fs.Entries {
 	for path in staging.Foreign(setup.Dir) { io.Stderr.Eprintln("Left alone: " + path + " (okra did not make it)") }
+	for r in skills.RefusedNotes(setup.Dir) { io.Stderr.Eprintln("Refused: " + r.Room + ": its record names " + skills.Quote(r.Name) + ", which is not a skill's name") }
+}
+
+// refusedNames is the names in the lock that no skill can have. A lock that
+// cannot be read has none: what then needs the lock says so.
+func refusedNames() []string needs skills.Locks {
+	let lock = skills.Locks.Load() catch {
+	case skills.LockFailed:
+		return []string{}
+	}
+	skills.RefusedNames(lock)
+}
+
+// nameRefused names the entries of the lock that no command acts on.
+func nameRefused(setup SkillsSetup) needs skills.Locks | io.Stderr {
+	for name in refusedNames() { io.Stderr.Eprintln("Refused: the lock's entry " + skills.Quote(name) + ", which is not a skill's name") }
+}
+
+// notWhatOkraWrote names a folder that a stopped run was changing, and that has
+// something else in it now.
+func notWhatOkraWrote(setup SkillsSetup, c skills.Altered) needs io.Stderr {
+	let mut files = []string{}
+	for i, f in c.Files { if i < 5 { files = files.Append(if f == "." { "the folder itself" } else { f }) } }
+	if len(c.Files) > 5 { files = files.Append("\(len(c.Files) - 5) more") }
+	let what = if len(files) == 0 { "" } else { "; not as okra wrote it: " + strings.Join(files, ", ") }
+	io.Stderr.Eprintln("Left alone: " + filepath.Join([]string{setup.Dir, c.Name}) + " (changed since an interrupted run" + what + "; remove it with: okra skills remove " + typed(c.Name) + ")")
 }
 
 // settle finishes what the rooms of the skills folder say was under way. The
 // rule for a skill an ended run had moved in, and the lock does not have as it
-// is: it is noted in the lock, from where the run got it.
+// is: it is noted in the lock, from where the run got it. If it is not what the
+// run wrote, it is somebody's own: it stays, and the lock lets go of it. The lock
+// is saved before the folder changes, so where it cannot be, nothing changes.
 func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | time.Clock | io.Stderr {
 	let left = skills.Settle(setup.Dir)
-	for name in left.Back { io.Stderr.Eprintln("Put back " + name + ": an interrupted update had taken it out") }
-	if len(left.In) > 0 || len(left.Out) > 0 {
+	if len(left.In) > 0 || len(left.Out) > 0 || len(left.Altered) > 0 {
 		let was = try lockOrFail()
 		let now = isoNow()
 		let mut lock = was
@@ -65,16 +94,39 @@ func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files
 			lock = skills.Forget(lock, g)
 			said = said.Append("Removed: " + skills.GoneName(g) + " (an interrupted run had begun to)")
 		}
-		if len(said) > 0 { try saveOrUndo(setup, lock) }
+		let mut theirs = []skills.Altered{}
+		for c in left.Altered {
+			match skills.Get(lock, c.Name) {
+			case None:
+				theirs = theirs.Append(c)
+			case Some[skills.Entry] as e:
+				// It may be just what the lock has: the skill before the update.
+				if isLocked(setup, c.Name, e.Value) { continue }
+				lock = skills.LetGo(lock, c)
+				theirs = theirs.Append(c)
+			}
+		}
+		if lock != was { try saveOrFail(lock) }
 		for line in said { io.Stderr.Eprintln(line) }
+		for c in theirs { notWhatOkraWrote(setup, c) }
 	}
-	staging.Clear(setup.Dir)
+	for name in skills.PutBack(setup.Dir, left) { io.Stderr.Eprintln("Put back " + name + ": an interrupted update had taken it out") }
+	skills.CloseRooms(setup.Dir)
+}
+
+// isLocked is whether name's folder holds just what the lock says.
+func isLocked(setup SkillsSetup, name string, e skills.Entry) bool needs fs.Files {
+	let found = skills.Look(setup.Dir, name) catch {
+	case skills.DiskRefused:
+		return false
+	}
+	e.Hash == Some[string]{Value: skills.FoundHash(found)}
 }
 
 // settleIfFree is settle for a command that only reads: it waits for nobody,
-// and goes on where the lock cannot be read or written.
+// and changes nothing where the lock cannot be read or written.
 func settleIfFree(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | time.Clock | io.Stderr {
-	if !staging.Pending(setup.Dir) { return }
+	if !staging.Pending(setup.Dir) || !skills.Locks.MaySave() { return }
 	match staging.TryTake(setup.Dir) {
 	case Some[staging.Turn] as t:
 		scope.OnExit() { staging.Give(t.Value) }
@@ -90,7 +142,7 @@ func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skil
 	saveOrFail(l) catch {
 	case skills.Failed as e:
 		skills.Undo(setup.Dir)
-		staging.Clear(setup.Dir)
+		skills.CloseRooms(setup.Dir)
 		return e
 	}
 }

@@ -176,6 +176,21 @@ packed tarball and runs it.
   - `skills update` and `okra skills` act on no such folder and print what the
     reference prints: the list counts them as unmanaged.
     Guard: `parity/interrupted.ts --case=hand-made`.
+- A room's note has each file okra is about to write, with its size and SHA-256
+  digest, and is written before them. After a kill a folder is okra's only if it
+  holds just those files. With one more, one less, other bytes, an empty folder
+  more or a link for any of it, it is somebody's own: it stays, the lock lets go of
+  the name if it had it, and the command says `Left alone: PATH (changed since an
+  interrupted run; not as okra wrote it: FILES; ...)`. The same holds for a folder
+  made where a killed update or removal had taken the skill out. The reference has
+  no such record. Where the lock cannot be written, `okra skills` leaves the
+  leftover as it is. Guard: `parity/interrupted.ts --case=changed-since`.
+- A skill's name is one entry of the skills folder: not empty, `.` or `..`, with no
+  `/` or NUL, of at most 255 bytes, and not `.skill-lock.json` or `.okra-staging*`.
+  An entry of the lock or a record with another name is refused by name, stays where
+  it is, and nothing is done on its word; the status is 0. `skills remove NAME` takes
+  such an entry out of the lock and touches no folder. The reference acts on the
+  path such a name leads to. Guard: `parity/interrupted.ts --case=names`.
 - When the lock file cannot be written, the install or removal is taken back, so
   the folder and the lock agree; the reference leaves them apart.
 - One okra at a time changes the skills folder (a kernel lock on the folder,

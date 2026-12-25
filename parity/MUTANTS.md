@@ -86,6 +86,13 @@ Each names the line of `parity/interrupted.ts` that must fail, or the law of a p
 - `passed-over-not-named`: `skills add` says only `Nothing to install.` of a hand-made skill.
 - `remove-path-takes-any-folder`: `skills remove PATH` removes skills in no lock.
 - `remove-does-not-tell`: `skills remove NAME` is silent about a skill in no lock.
+- `record-not-compared`, `digest-not-compared`, `more-files-pass`: a folder counts as okra's because a leftover record names it, with other bytes in it or with files okra did not write.
+- `lock-keeps-a-changed-skill`: the lock keeps a skill whose folder became somebody's own after a killed update.
+- `half-removal-not-named`: a folder made where a killed removal took a skill out is not named.
+- `list-needs-no-lock`, `failed-settling-undoes`: where the lock cannot be written, the list or an add still changes the folder.
+- `record-behind-a-link`: a record that is a link to other text is read.
+- `record-may-name-any-path`, `lock-may-name-any-path`: a name such as `..` or `mine/deep` in a record or the lock is acted on.
+- `refused-room-swept`: the room of a refused record is removed.
 
 ## SHIP: the package launcher (`bun parity/launcher.ts --mutants`; no earlier probe ran the package layout)
 

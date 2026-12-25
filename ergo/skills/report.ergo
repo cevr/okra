@@ -5,6 +5,8 @@ import strings
 type Failed { Code string, Message string }
 
 func NotFound(message string) Failed { Failed{Code: "SKILL_NOT_FOUND", Message: message} }
+// NoName is a name that the skills folder cannot hold as a skill.
+func NoName(name string) Failed      { Failed{Code: "INVALID_NAME", Message: "Not a skill's name: " + Quote(name)} }
 func NoSkills(message string) Failed { Failed{Code: "NO_SKILLS_FOUND", Message: message} }
 func FetchFailed(label string, cause string) Failed {
 	Failed{Code: "FETCH_FAILED", Message: "Failed to fetch: " + label + (if cause == "" { "" } else { " (" + cause + ")" })}

@@ -246,8 +246,11 @@ func closed(dir string, room string) needs fs.Files | fs.Writes | fs.Entries {
 }
 
 // Clear removes every room of dir, and the areas that are then empty.
-func Clear(dir string) needs fs.Files | fs.Writes | fs.Entries | Ground {
-	for room in Rooms(dir) { closed(dir, room) }
+func Clear(dir string) needs fs.Files | fs.Writes | fs.Entries | Ground { ClearBut(dir, []string{}) }
+
+// ClearBut is Clear for all rooms but those of kept.
+func ClearBut(dir string, kept []string) needs fs.Files | fs.Writes | fs.Entries | Ground {
+	for room in Rooms(dir) { if !slices.Contains(kept, room) { closed(dir, room) } }
 	Tidy(dir)
 }
 

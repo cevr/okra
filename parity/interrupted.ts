@@ -4,6 +4,8 @@
 //   bun parity/interrupted.ts [--binary=FILE] [--kills=20] [--seed=42] [--case=NAME] [--earlier=FILE]
 import { spawn, spawnSync } from "node:child_process";
 import {
+  chmodSync,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,6 +13,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -823,6 +826,301 @@ if (earlier && asked("earlier")) {
     kills,
     `${left} left some`,
   );
+}
+
+// ---- 9. a leftover record says what okra wrote, and no more
+
+/** room is the staging rooms of skills. */
+const rooms = () =>
+  list(join(skills, ".okra-staging"))
+    .filter((e) => !e.endsWith(".mark"))
+    .map((e) => join(skills, ".okra-staging", e));
+const has = (room: string, what: string) => existsSync(join(room, what));
+/** recorded is the skill that a room's note names; a kill may come before it is whole. */
+const recorded = (room: string) => {
+  if (!has(room, "note")) return undefined;
+  const last = readFileSync(join(room, "note"), "utf8").trim().split("\n").at(-1)!;
+  try {
+    return Object.keys((JSON.parse(last) as Lock).skills)[0];
+  } catch {
+    return undefined;
+  }
+};
+type Lock = { version: 1; skills: Record<string, Record<string, string>> };
+/** leftover is what a really killed command left, kept in a folder: the skill it is of is s. */
+async function leftover(kind: "add" | "update" | "remove", into: string): Promise<string> {
+  for (let i = 0; i < 400; i++) {
+    fresh();
+    sources("1");
+    okra("skills", "add", sourceOf("s9"));
+    if (kind !== "add") okra(...add());
+    if (kind === "update") sources("2");
+    const args = kind === "add" ? add() : ["skills", kind, ...(kind === "remove" ? names : [])];
+    const was = readFileSync(join(skills, ".skill-lock.json"), "utf8");
+    const child = spawn(binary, args, { env, cwd: home, stdio: "ignore" });
+    const ended = new Promise((done) => child.once("close", done));
+    const found = () =>
+      rooms().filter(
+        (r) =>
+          has(r, "note") &&
+          (kind === "remove"
+            ? has(r, "old")
+            : !has(r, "new") && has(r, "old") === (kind === "update")),
+      );
+    const until = performance.now() + 2000;
+    while (performance.now() < until && child.exitCode === null)
+      if (found().length) break;
+      else await Bun.sleep(0);
+    child.kill("SIGKILL");
+    await ended;
+    const s = found()
+      .map(recorded)
+      .find((n) => n && n !== "s9" && existsSync(join(skills, n)) === (kind !== "remove"));
+    if (!s || readFileSync(join(skills, ".skill-lock.json"), "utf8") !== was) continue;
+    rmSync(into, { recursive: true, force: true });
+    cpSync(skills, into, { recursive: true, verbatimSymlinks: true });
+    return s;
+  }
+  throw new Error("no kill of skills " + kind + " landed");
+}
+/** What the owner did with the folder since; from is okra's own form of it. */
+const since: Record<string, (at: string, from: string) => void> = {
+  "his own SKILL.md": (at) => (rmSync(at, { recursive: true }), put(join(at, "SKILL.md"), "mine")),
+  "his notes": (at) => (rmSync(at, { recursive: true }), put(join(at, "notes"), "mine")),
+  "nothing in it": (at) => (rmSync(at, { recursive: true }), mkdirSync(at)),
+  "one byte": (at) =>
+    writeFileSync(
+      join(at, "SKILL.md"),
+      readFileSync(join(at, "SKILL.md"), "utf8").replace("description", "Description"),
+    ),
+  "a file more": (at) => put(join(at, "d1/Été ☀"), "mine"),
+  "a hidden file more": (at) => put(join(at, ".notes"), "mine"),
+  "an empty folder more": (at) => mkdirSync(join(at, "d1/mine")),
+  "a file less": (at) => rmSync(join(at, "SKILL.md")),
+  "a link for a file, to the same bytes": (at, from) => (
+    rmSync(join(at, "SKILL.md")),
+    symlinkSync(join(from, "SKILL.md"), join(at, "SKILL.md"))
+  ),
+  "a link for the folder, to the same files": (at, from) => (
+    rmSync(at, { recursive: true }),
+    symlinkSync(from, at)
+  ),
+};
+if (asked("changed-since")) {
+  const kept = join(work, "leftover");
+  const readOnly = "the list, the lock read-only";
+  const nexts: Record<string, (s: string) => string[]> = {
+    "the list": () => ["skills"],
+    [readOnly]: () => ["skills"],
+    update: () => ["skills", "update"],
+    "update --force": () => ["skills", "update", "--force"],
+    "remove of another": () => ["skills", "remove", "s9"],
+    "remove PATH": (s) => ["skills", "remove", sourceOf(s)],
+    "the same add": () => add(),
+    "add, the lock read-only": () => add(),
+  };
+  for (const kind of ["add", "update", "half an update", "remove"] as const) {
+    const s = await leftover(kind === "half an update" ? "update" : kind, kept);
+    const good = Object.fromEntries(Object.keys(nexts).map((n) => [n, 0]));
+    let byName = 0;
+    const from = join(outside, "okra-wrote");
+    const set = (change?: (at: string, from: string) => void) => {
+      rmSync(skills, { recursive: true, force: true });
+      cpSync(kept, skills, { recursive: true, verbatimSymlinks: true });
+      rmSync(from, { recursive: true, force: true });
+      sources(kind === "add" || kind === "remove" ? "1" : "2");
+      const at = join(skills, s);
+      cpSync(sourceOf(s), from, { recursive: true });
+      if (kind === "half an update")
+        renameSync(
+          at,
+          join(
+            rooms().find((r) => recorded(r) === s && has(r, "old"))!,
+            "new",
+          ),
+        );
+      if (change && !existsSync(at)) cpSync(from, at, { recursive: true });
+      change?.(at, from);
+      return at;
+    };
+    for (const change of Object.values(since)) {
+      for (const [next, args] of Object.entries(nexts)) {
+        const at = set(change);
+        const lock = join(skills, ".skill-lock.json");
+        const tied = next.endsWith("read-only");
+        if (tied) chmodSync(lock, 0o400);
+        const look = () => JSON.stringify([things(outside), things(at)]);
+        const [was, whole] = [look(), JSON.stringify(things(skills))];
+        const done = okra(...args(s));
+        const left = look() === was;
+        if (tied) {
+          const exit = next === readOnly ? 0 : 1;
+          if (
+            left &&
+            done.status === exit &&
+            ((next !== readOnly && kind === "add") || JSON.stringify(things(skills)) === whole)
+          )
+            good[next]!++;
+          continue;
+        }
+        const told = done.status === 0 && done.stderr.includes(`Left alone: ${at} (`);
+        // Nor does a later command take it for okra's.
+        okra("skills", "update", "--force");
+        if (left && told && look() === was && !(s in locked())) good[next]!++;
+      }
+      const at = set(change);
+      const was = JSON.stringify(things(outside));
+      const done = okra("skills", "remove", s);
+      if (
+        done.status === 0 &&
+        done.stderr.includes("not as okra wrote it: ") &&
+        done.stderr.includes(`Not in the lock: ${s} `) &&
+        !lstatSync(at, { throwIfNoEntry: false }) &&
+        JSON.stringify(things(outside)) === was
+      )
+        byName++;
+    }
+    set();
+    // One leftover alone: another may need the lock, and hide what this one does.
+    for (const r of rooms())
+      if (recorded(r) !== s) {
+        rmSync(r, { recursive: true });
+        rmSync(`${r}.mark`);
+      }
+    chmodSync(join(skills, ".skill-lock.json"), 0o400);
+    const whole = JSON.stringify(things(skills));
+    const still = okra("skills").status === 0 && JSON.stringify(things(skills)) === whole;
+    report(`${kind} killed: the list with the lock read-only changes nothing`, still ? 1 : 0, 1);
+    const of = Object.keys(since).length;
+    for (const [next, n] of Object.entries(good))
+      report(`${kind} killed, the folder changed since: left by ${next}`, n, of);
+    report(
+      `${kind} killed, the folder changed since: remove NAME takes it and says so`,
+      byName,
+      of,
+    );
+  }
+}
+
+if (asked("names")) {
+  const kept = join(work, "leftover");
+  const s = await leftover("add", kept);
+  const bad = [
+    "..",
+    "",
+    "mine/deep",
+    "../outside/f",
+    ".",
+    "/",
+    join(outside, "f"),
+    "mine/",
+    "./mine",
+    "mine/../mine",
+    "a\0b",
+    "x".repeat(256),
+    ".skill-lock.json",
+    ".okra-staging",
+  ];
+  const nexts: [string, string[]][] = [
+    ["the list", ["skills"]],
+    ["the list, the lock read-only", ["skills"]],
+    ["update", ["skills", "update"]],
+    ["update --force", ["skills", "update", "--force"]],
+    ["add", ["skills", "add", sourceOf("s8")]],
+    ["remove of another", ["skills", "remove", "s9"]],
+  ];
+  const lock = join(skills, ".skill-lock.json");
+  const read = () => JSON.parse(readFileSync(lock, "utf8")) as Lock;
+  const set = () => {
+    fresh();
+    sources("2");
+    cpSync(kept, skills, { recursive: true, verbatimSymlinks: true });
+    for (const f of ["mine/SKILL.md", "mine/deep/SKILL.md"]) put(join(skills, f), "mine");
+    put(join(outside, "f/SKILL.md"), "mine");
+  };
+  const own = () => JSON.stringify([things(outside), things(join(skills, "mine"))]);
+  for (const [next, args] of nexts) {
+    let records = 0;
+    let entries = 0;
+    for (const name of bad) {
+      const refused = (done: { status: number | null; stderr: string }) =>
+        done.status === 0 &&
+        done.stderr
+          .split("\n")
+          .some((l) => l.startsWith("Refused: ") && l.includes(JSON.stringify(name)));
+      set();
+      const room = rooms().find((r) => recorded(r) === s)!;
+      for (const r of rooms())
+        if (r !== room) {
+          rmSync(r, { recursive: true });
+          rmSync(`${r}.mark`);
+        }
+      for (const n of names)
+        if (n !== "s9") rmSync(join(skills, n), { recursive: true, force: true });
+      const note = readFileSync(join(room, "note"), "utf8");
+      writeFileSync(
+        join(room, "note"),
+        note.replace(`"${s}":`, () => JSON.stringify(name) + ":"),
+      );
+      // The very files of the record: only its name tells that they are not okra's.
+      for (const at of [join(skills, "mine/deep"), join(outside, "f")]) {
+        rmSync(at, { recursive: true });
+        cpSync(join(kept, s), at, { recursive: true, verbatimSymlinks: true });
+      }
+      if (next.endsWith("read-only")) chmodSync(lock, 0o400);
+      let was = own();
+      const inRoom = JSON.stringify(things(room));
+      let done = okra(...args);
+      if (refused(done) && own() === was && !(name in read().skills) && existsSync(room))
+        if (JSON.stringify(things(room)) === inRoom) records++;
+
+      set();
+      rmSync(join(skills, ".okra-staging"), { recursive: true });
+      rmSync(join(skills, ".okra-staging.mark"));
+      const held = read();
+      const entry = { ...held.skills.s9!, source: `local:${sourceOf("s7")}`, hash: "sha256:0" };
+      held.skills[name] = entry;
+      writeFileSync(lock, JSON.stringify(held));
+      if (next.endsWith("read-only")) chmodSync(lock, 0o400);
+      was = own();
+      done = okra(...args);
+      if (refused(done) && own() === was && same(read().skills[name] ?? {}, entry)) entries++;
+    }
+    report(`a record with no skill's name is refused by ${next}`, records, bad.length);
+    report(`a lock entry with no skill's name is refused by ${next}`, entries, bad.length);
+  }
+  set();
+  for (const n of names)
+    if (n !== "s9" && n !== s) rmSync(join(skills, n), { recursive: true, force: true });
+  const room = rooms().find((x) => recorded(x) === s)!;
+  renameSync(join(room, "note"), join(outside, "note"));
+  symlinkSync(join(outside, "note"), join(room, "note"));
+  const text = JSON.stringify(things(outside));
+  const listed = okra("skills").status === 0;
+  report(
+    "a record behind a link says nothing",
+    listed &&
+      !(s in read().skills) &&
+      existsSync(join(skills, s)) &&
+      JSON.stringify(things(outside)) === text
+      ? 1
+      : 0,
+    1,
+  );
+  let dropped = 0;
+  const typed = bad.filter((n) => !n.includes("\0"));
+  for (const name of typed) {
+    set();
+    rmSync(join(skills, ".okra-staging"), { recursive: true });
+    rmSync(join(skills, ".okra-staging.mark"));
+    const held = read();
+    const s9 = held.skills.s9!;
+    writeFileSync(lock, JSON.stringify({ ...held, skills: { s9, [name]: s9 } }));
+    const was = own();
+    const done = okra("skills", "remove", name);
+    if (done.status === 0 && own() === was && same(Object.keys(read().skills), ["s9"])) dropped++;
+  }
+  report("remove takes such an entry out of the lock, and no folder", dropped, typed.length);
 }
 
 rmSync(work, { recursive: true, force: true });

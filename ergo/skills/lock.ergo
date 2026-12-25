@@ -1,5 +1,6 @@
 import json
 import okraport/jsview
+import slices
 import strings
 import utf8
 
@@ -22,6 +23,8 @@ type LockFailed {}
 type Locks {
 	Load() Lock fails LockFailed,
 	Save(l Lock) fails LockFailed,
+	// MaySave is whether the host lets the lock be written.
+	MaySave() bool,
 	// LoadSeesSave: a lock that was saved is the lock loaded back.
 	law LoadSeesSave(names []string, sources []string, refs []string) {
 		let l = Generated(names, sources, refs)
@@ -32,9 +35,34 @@ type Locks {
 
 func EmptyLock() Lock { Lock{entries: []Named{}} }
 
-func Entries(l Lock) []Named { l.entries }
+// Entries is the skills the lock has. One whose name is no skill's is not among
+// them: RefusedNames has it, nothing is done on its word, and the file keeps it.
+func Entries(l Lock) []Named { slices.Filter(l.entries, func(n Named) bool { IsName(n.Name) }) }
+
+// RefusedNames is the names in the lock that no skill can have.
+func RefusedNames(l Lock) []string {
+	let mut out = []string{}
+	for n in l.entries { if !IsName(n.Name) { out = out.Append(n.Name) } }
+	out
+}
+
+// DropRefused takes a name that no skill can have out of the lock.
+func DropRefused(l Lock, name string) Lock { if IsName(name) { l } else { without(l, name) } }
+
+// longest is the bytes that file systems take for one name.
+let longest = 255
+
+// IsName is whether name can be the name of a skill: one entry that the skills
+// folder can hold, and none that okra keeps there for itself.
+func IsName(name string) bool {
+	if name == "" || name == "." || name == ".." || len(name) > longest { return false }
+	if strings.Contains(name, "/") || strings.Contains(name, "\x00") { return false }
+	let folded = strings.ToLower(name)
+	folded != ".skill-lock.json" && !strings.HasPrefix(folded, ".okra-staging")
+}
 
 func Get(l Lock, name string) Option[Entry] {
+	if !IsName(name) { return None }
 	for n in l.entries { if n.Name == name { return Some[Entry]{Value: n.Entry} } }
 	None
 }

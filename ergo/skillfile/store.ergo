@@ -67,6 +67,14 @@ func Save(s Store, l skills.Lock) fails skills.LockFailed {
 	}
 }
 
+func MaySave(s Store) bool {
+	disk.MayReplace(s.files, lockPath(s)) catch {
+	case fs.Denied:
+		return false
+	}
+	true
+}
+
 // Installed is a skill folder of the skills folder.
 type Installed { Name string, Description string, Folder string }
 

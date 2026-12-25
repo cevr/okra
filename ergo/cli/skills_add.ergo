@@ -81,12 +81,12 @@ func installFromFolder(setup SkillsSetup, had skills.Lock, path string) skills.L
 
 // installFromWeb writes the skill file fetched while planning: the
 // response was a skill file, so nothing is fetched twice.
-func installFromWeb(setup SkillsSetup, had skills.Lock, w FromWeb) skills.Landing fails skills.DiskRefused | skills.NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+func installFromWeb(setup SkillsSetup, had skills.Lock, w FromWeb) skills.Landing fails skills.Failed | skills.DiskRefused | skills.NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	try placed(setup, had, w.Skill.Name, webFiles(w.Skill.Content), skills.Origin{Source: w.URL, SkillPath: "SKILL.md", Ref: None})
 }
 
 // placed is files placed as the skill name, from where they came.
-func placed(setup SkillsSetup, had skills.Lock, name string, files []skills.File, from skills.Origin) skills.Landing fails skills.DiskRefused | skills.NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground { skills.Landing{Skill: try skills.Place(setup.Dir, name, files, from, skills.Get(had, name) != None), From: from} }
+func placed(setup SkillsSetup, had skills.Lock, name string, files []skills.File, from skills.Origin) skills.Landing fails skills.Failed | skills.DiskRefused | skills.NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground { skills.Landing{Skill: try skills.Place(setup.Dir, name, files, from, skills.Get(had, name) != None), From: from} }
 
 func runInstall(setup SkillsSetup, had skills.Lock, i Install) skills.Landing fails skills.Failed | skills.DiskRefused | skills.NotOurs needs fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
 	match i {
