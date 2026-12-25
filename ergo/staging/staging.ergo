@@ -13,14 +13,15 @@ import strings
 // file or link without the mark is somebody else's whatever its name, and
 // nothing here changes it.
 //
-// The mark says who made the area, and not who made what is in it. That is what
-// the area's manifest says: a line in it names each room, and is there before
-// the room is. A room's name ends in 128 random bits, so no name in the manifest
-// is one that somebody gave a folder of theirs. okra removes a real folder that
-// the manifest names, and the manifest; all else in an area stays and is named.
-// Whoever writes a manifest line for a folder of the owner's could make okra
-// remove that folder, but who can write in the area can write in the folder
-// around it, and could remove the owner's files there without okra.
+// The mark says who made the area, and not who made what is in it. So each room
+// in the area has a mark of its own beside it, the room's name in its text, made
+// in one host call before the room and removed after it. A room's name ends in
+// 128 random bits, so no name of okra's is one that somebody gave a folder of
+// theirs. okra removes a real folder with its mark, and a mark whose room is not
+// there; all else in an area stays and is named, whatever it is called.
+// Whoever makes such a mark for a folder of the owner's could make okra remove
+// that folder, but who can write in the area can write in the folder around it,
+// and could remove the owner's files there without okra.
 //
 // Only the holder of the folder's Turn makes or removes rooms. So a room that
 // is there when a run takes its turn was left by a run that ended.
@@ -37,7 +38,7 @@ type Ground {
 	Unlock(l fs.FileLock),
 	// Token is 32 hexadecimal digits that no other call gives.
 	Token() string,
-	// Harden asks the disk to keep the file at path through a power cut.
+	// Harden asks the disk to keep the folder at path through a power cut.
 	Harden(path string),
 }
 
@@ -50,10 +51,7 @@ type Turn { lock Option[fs.FileLock] }
 
 let base = ".okra-staging"
 let suffix = ".mark"
-let manifest = "manifest"
-let heading = "okra made each folder named here, and removes it"
-
-func markText(area string) string { "okra made " + area + " beside this link and removes it" }
+func markText(name string) string { "okra made " + name + " beside this link and removes it" }
 
 func at(dir string, name string) string { filepath.Join([]string{dir, name}) }
 
@@ -118,7 +116,9 @@ func Give(t Turn) needs Ground {
 	}
 }
 
-func marked(dir string, area string) bool needs Ground { Ground.Link(at(dir, area+suffix)) == Some[string]{Value: markText(area)} }
+// marked is whether okra made name in dir: the whole text of the link counts, so
+// one that names something else, or leads anywhere, says nothing.
+func marked(dir string, name string) bool needs Ground { Ground.Link(at(dir, name+suffix)) == Some[string]{Value: markText(name)} }
 
 // areas is the names of okra's own areas in dir, the folder made or not yet.
 func areas(dir string) []string needs fs.Files | fs.Entries | Ground {
@@ -132,13 +132,14 @@ func areas(dir string) []string needs fs.Files | fs.Entries | Ground {
 	out
 }
 
-// Pending is whether something of okra's is still in dir: a room, or an area
-// that holds nothing else. What somebody put in an area is no work of okra's.
+// Pending is whether something of okra's is still in dir: a room, a mark with no
+// room, or an area that holds nothing. What somebody put in an area is no work of
+// okra's.
 func Pending(dir string) bool needs fs.Files | fs.Entries | Ground {
 	for area in areas(dir) {
 		let path = at(dir, area)
-		if !isThere(path) || len(roomsIn(path)) > 0 { return true }
-		if isFolder(path) && len(slices.Filter(names(path), func(name string) bool { name != manifest || manifestOf(path) == Strange })) == 0 { return true }
+		if !isThere(path) || len(roomsIn(path)) > 0 || len(looseIn(path)) > 0 { return true }
+		if isFolder(path) && len(names(path)) == 0 { return true }
 	}
 	false
 }
@@ -155,39 +156,23 @@ func isRoom(name string) bool {
 	true
 }
 
-// Manifest is what an area's manifest says. A Strange one is not a file okra
-// wrote: a link, a folder, or a file that does not begin as okra's do. One that
-// ends within its first line, or is empty, is one okra was writing: another task
-// of this run, or a run that ended there.
-type Manifest = Missing{} | Naming{Rooms []string} | Strange{}
-
-func manifestOf(area string) Manifest needs fs.Files | fs.Entries {
-	let path = at(area, manifest)
-	let seen = fs.Entries.ReadEntry(path) catch {
-	case fs.NotFound:
-		return Missing
-	case _:
-		return Strange
-	}
-	if seen.Kind != fs.FileEntry { return Strange }
-	let text = fs.Files.ReadFile(path) catch {
-	case _:
-		return Strange
-	}
-	let lines = strings.Split(text, "\n")
-	if !strings.HasPrefix(heading, lines[0]) { return Strange }
-	Naming{Rooms: slices.Filter(lines, isRoom)}
+// roomsIn is the rooms that are in the area: real folders with their mark.
+func roomsIn(area string) []string needs fs.Files | Ground {
+	if !isFolder(area) { return []string{} }
+	slices.Filter(names(area), func(name string) bool needs fs.Files | Ground { isRoom(name) && marked(area, name) && isFolder(at(area, name)) })
 }
 
-// roomsIn is the rooms that are in the area and that its manifest names.
-func roomsIn(area string) []string needs fs.Files | fs.Entries {
-	if !isFolder(area) { return []string{} }
-	match manifestOf(area) {
-	case Naming as n:
-		slices.Filter(names(area), func(name string) bool { slices.Contains(n.Rooms, name) && isFolder(at(area, name)) })
-	case _:
-		[]string{}
+// looseIn is the rooms whose mark is in the area and whose folder is not: a run
+// ended between making the two, or between removing them.
+func looseIn(area string) []string needs fs.Files | Ground {
+	let mut out = []string{}
+	if !isFolder(area) { return out }
+	for entry in names(area) {
+		if !strings.HasSuffix(entry, suffix) { continue }
+		let room = entry[:len(entry)-len(suffix)]
+		if isRoom(room) && marked(area, room) && !isFolder(at(area, room)) { out = out.Append(room) }
 	}
+	out
 }
 
 // areaIn is an area of okra's in dir, made when there is none. A name that
@@ -208,7 +193,7 @@ func areaIn(dir string) string fails fs.NotFound | fs.Denied | fs.Failed needs f
 			try fs.Writes.Mkdir(path, fs.PrivateDir()) catch {
 			case fs.Exists:
 			}
-			if isFolder(path) && manifestOf(path) != Strange { return path }
+			if isFolder(path) { return path }
 		}
 		n = n + 1
 	}
@@ -216,14 +201,12 @@ func areaIn(dir string) string fails fs.NotFound | fs.Denied | fs.Failed needs f
 }
 
 // Room is a new folder in dir's area for one piece of work; label is digits.
-// The manifest names it first, so a run that ends between the two leaves a name
-// with no folder, and never a folder with no name.
+// Its mark is made first, so a run that ends between the two leaves a mark with
+// no folder, and never a folder with no mark.
 func Room(dir string, label string) string fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | fs.Entries | Ground {
 	let area = try areaIn(dir)
 	let name = label + "-" + Ground.Token()
-	// A line of its own, whatever a run that ended left before it.
-	let first = if manifestOf(area) == Missing { heading } else { "" }
-	try fs.Writes.AppendFile(at(area, manifest), first+"\n"+name+"\n")
+	try Ground.Tie(at(area, name+suffix), markText(name))
 	let room = at(area, name)
 	try fs.Writes.Mkdir(room, fs.PrivateDir()) catch {
 	case fs.Exists:
@@ -232,8 +215,8 @@ func Room(dir string, label string) string fails fs.NotFound | fs.Denied | fs.Fa
 	room
 }
 
-// Harden makes what the manifest says of room last through a power cut.
-func Harden(room string) needs Ground { Ground.Harden(at(filepath.Dir(room), manifest)) }
+// Harden makes room and its mark last through a power cut.
+func Harden(room string) needs Ground { Ground.Harden(filepath.Dir(room)) }
 
 // Rooms is the rooms that are in dir.
 func Rooms(dir string) []string needs fs.Files | fs.Entries | Ground {
@@ -259,6 +242,7 @@ func closed(dir string, room string) needs fs.Files | fs.Writes | fs.Entries {
 	tree.Remove(dir, room) catch {
 	case tree.Kept:
 	}
+	if !isThere(room) { removed(dir, room+suffix) }
 }
 
 // Clear removes every room of dir, and the areas that are then empty.
@@ -267,15 +251,12 @@ func Clear(dir string) needs fs.Files | fs.Writes | fs.Entries | Ground {
 	Tidy(dir)
 }
 
-// Tidy removes the areas of dir that are empty; one with a room in it stays.
+// Tidy removes the marks that have no room, and the areas of dir that are then
+// empty; one with anything in it stays.
 func Tidy(dir string) needs fs.Files | fs.Writes | fs.Entries | Ground {
 	for area in areas(dir) {
 		let path = at(dir, area)
-		match manifestOf(path) {
-		case Naming:
-			if isFolder(path) && len(roomsIn(path)) == 0 { removed(dir, at(path, manifest)) }
-		case _:
-		}
+		for room in looseIn(path) { removed(dir, at(path, room+suffix)) }
 		let _ = tree.Empty(dir, path)
 		if !isThere(path) { removed(dir, path+suffix) }
 	}
@@ -304,12 +285,10 @@ func Foreign(dir string) []string needs fs.Files | fs.Entries | Ground {
 	for area in ours {
 		let path = at(dir, area)
 		if !isFolder(path) { continue }
-		let rooms = roomsIn(path)
-		let named = manifestOf(path) != Strange
-		for entry in names(path) {
-			if (entry == manifest && named) || slices.Contains(rooms, entry) { continue }
-			out = out.Append(at(path, entry))
-		}
+		let mut own = []string{}
+		for room in roomsIn(path) { own = own.Append(room).Append(room + suffix) }
+		for room in looseIn(path) { own = own.Append(room + suffix) }
+		for entry in names(path) { if !slices.Contains(own, entry) { out = out.Append(at(path, entry)) } }
 	}
 	out
 }

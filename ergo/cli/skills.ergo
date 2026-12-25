@@ -1,4 +1,5 @@
 import exec
+import filepath
 import fs
 import os
 import http
@@ -175,8 +176,10 @@ func localCandidates(setup SkillsSetup, input string) []localCandidate fails ski
 func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr {
 	let gone = try skills.Clear(setup.Dir, name)
 	if !skills.Was(gone) { io.Stderr.Eprintln("  Directory already removed, cleaning lock entry") }
-	try saveOrUndo(setup, skills.Forget(try lockOrFail(), gone))
+	let had = try lockOrFail()
+	try saveOrUndo(setup, skills.Forget(had, gone))
 	staging.Clear(setup.Dir)
+	if skills.Was(gone) && skills.Get(had, name) == None { io.Stderr.Eprintln("  Not in the lock: " + name + " (okra had not installed it)") }
 	io.Stdout.Println("  Removed: " + name)
 }
 
@@ -187,7 +190,16 @@ func removeOne(setup SkillsSetup, input string) fails skills.Failed | skills.Dis
 		let mut installed = []string{}
 		for s in try skillfile.List(setup.Dir) { installed = installed.Append(s.Folder) }
 		let mut chosen = []string{}
-		for c in names { if contains(installed, c.Name) { chosen = chosen.Append(c.Name) } }
+		// A folder of skills says which names to look for, not that a skill here is
+		// one of them: only what okra installed goes. NAME itself removes any.
+		let had = try lockOrFail()
+		for c in names {
+			if skills.Get(had, c.Name) == None {
+				if skills.Taken(setup.Dir, c.Name) { leftAlone(filepath.Join([]string{setup.Dir, c.Name})) }
+			} else if contains(installed, c.Name) {
+				chosen = chosen.Append(c.Name)
+			}
+		}
 		if len(chosen) == 0 {
 			io.Stdout.Println("No matching installed skills found.")
 			return
@@ -328,7 +340,15 @@ func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) ski
 	case Some[string] as m:
 		m.Value
 	}
-	let placed = if dryRun { None } else { Some[skills.Placed]{Value: try skills.Place(setup.Dir, named.Name, got.Files, skills.Origin{Source: named.Entry.Source, SkillPath: path, Ref: named.Entry.Ref})} }
+	let from = skills.Origin{Source: named.Entry.Source, SkillPath: path, Ref: named.Entry.Ref}
+	let placed = if dryRun {
+		None
+	} else {
+		Some[skills.Placed]{Value: try skills.Place(setup.Dir, named.Name, got.Files, from, true) catch {
+		case skills.NotOurs as n:
+			return skills.DiskRefused{Path: n.Path, Reason: "okra did not install it"}
+		}}
+	}
 	skills.Changed{Moved: got.Moved, Installed: placed, NoBaseline: named.Entry.Hash == None}
 }
 

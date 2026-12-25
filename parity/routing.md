@@ -94,13 +94,16 @@ packed tarball and runs it.
   cache, and only while there is some. okra knows it as its own by a link beside
   it, `.okra-staging.mark`, whose text says so; the link is made first and
   removed last, each in one host call, so the folder never stands without it.
-  Inside, a file `manifest` names each room before the room is made, by a name
-  that ends in 128 random bits, so no folder of anybody's has it by accident.
-  okra removes a real folder that the manifest names and the manifest itself; a
-  link, a file, a folder it does not name, or a manifest that is a link stays and
-  is named in a warning, by `okra skills` too. Whoever writes a line for a folder
-  of the owner's into the manifest could make okra remove that folder, but who
-  can write there can also remove the owner's files beside it without okra.
+  Inside, each room has a link of the same kind beside it, `ROOM.mark`, whose text
+  names the room. It is made before the room and removed after it, each in one
+  host call, so a kill leaves a mark with no room, which the next run removes,
+  and never a room with no mark. A room's name ends in 128 random bits, so no
+  folder of anybody's has it by accident. okra removes a real folder whose mark
+  has exactly okra's text; everything else there stays and is named in a warning,
+  by `okra skills` too: a folder with no mark or one that names another room, a
+  link in a room's place, and anything called `manifest`. Whoever makes such a
+  mark for a folder of the owner's could make okra remove that folder, but who can
+  write there can also remove the owner's files beside it without okra.
   Anything else named `.okra-*`
   or `.clean-*` is not okra's: it stays, is named in a warning, and okra takes
   the next free name (`.okra-staging-2`). Guards: the law in `ergo/staging`,
@@ -150,12 +153,29 @@ packed tarball and runs it.
   (`Noted in the lock: NAME ...`), one that had moved out for an update that did
   not move in is put back, a removal that had begun is finished, the rest is
   deleted. Guard: `parity/interrupted.ts`.
-- A skill folder that is in no lock and holds nothing but files of the skill
-  being added, or beginnings of them, is what a killed `add` of the reference or
-  of okra up to 0.15.0 left. `skills add` of that skill installs it and notes it
-  in the lock; the reference calls it installed. A folder with any other file,
-  line or link in it stays as it is, installed and in no lock. Other commands do
-  not know the source, so they leave such a folder alone.
+- What is at a skill's place is okra's only if the lock has the skill, or a room's
+  note, written before the move, says okra moved it in. Anything else is somebody's
+  own, however it looks: an empty folder, a lone SKILL.md, an exact copy of the
+  source, a file, a link. `skills add` leaves it, takes it into no lock and names
+  it: `Left alone: PATH (okra did not install it; remove it with: okra skills
+  remove NAME)`. The status is 0, as the reference's is.
+  - With a SKILL.md there, the reference and okra 0.15.0 leave the folder too, and
+    say only `Nothing to install.` With none (an empty folder, a folder of other
+    files, a plain file) both replace it. At a link to nothing the reference ends
+    with status 1 and 0.15.0 installs through it.
+  - The reference and okra up to 0.15.0 write a skill's files straight to its
+    place, and the build at 43269d2 moved whole skills in; none of them left a
+    record that names the skill. So what their killed `add` left, whole or half,
+    cannot be told from a folder made by hand or copied: it is left and named.
+    `skills remove NAME` and `skills add` again install it whole.
+  - `skills remove NAME` removes a skill in no lock, as the reference does, and
+    says `Not in the lock: NAME`. Of a link only the link goes, a link to
+    nothing too, which the reference leaves. `skills remove PATH`, which reads the
+    names from a folder of skills, removes only what is in the lock and names the
+    rest; the reference removes those too.
+  - `skills update` and `okra skills` act on no such folder and print what the
+    reference prints: the list counts them as unmanaged.
+    Guard: `parity/interrupted.ts --case=hand-made`.
 - When the lock file cannot be written, the install or removal is taken back, so
   the folder and the lock agree; the reference leaves them apart.
 - One okra at a time changes the skills folder (a kernel lock on the folder,

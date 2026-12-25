@@ -112,9 +112,10 @@ const parts = () =>
   installed().filter((n) => Object.keys(tree(join(skills, n))).length !== 34).length;
 const unlocked = () => installed().filter((n) => !(n in locked())).length;
 
-/** The text of okra's mark of an area, and the first line of an area's manifest. */
-const markOf = (area: string) => `okra made ${area} beside this link and removes it`;
-const heading = "okra made each folder named here, and removes it";
+/** The text of okra's mark of an area, or of a room in one. */
+const markOf = (name: string) => `okra made ${name} beside this link and removes it`;
+
+const roomOf = (digit: string) => `0-${digit.repeat(32)}`;
 
 const day = 864e5;
 function checkouts(count: number) {
@@ -157,8 +158,8 @@ function lookAlikes(dir: string) {
     put(join(dir, f), "mine");
   // A copy of a whole area of okra's, without the mark beside it.
   const room = `1-${"ab".repeat(16)}`;
-  put(join(dir, ".okra-staging/manifest"), `${heading}\n${room}\n`);
   put(join(dir, ".okra-staging", room, "note"), "mine");
+  symlinkSync(markOf(room), join(dir, ".okra-staging", `${room}.mark`));
   mkdirSync(join(dir, ".clean-8"));
   symlinkSync(outside, join(dir, ".okra-staging-2"));
   symlinkSync(outside, join(dir, ".clean-9"));
@@ -362,10 +363,16 @@ if (asked("nothing-left")) {
   for (let i = 0; i < 100; i++) {
     fresh();
     sources("1");
-    // A run may end after it made the manifest and before it wrote in it.
+    // A run may end after it made a room's mark and before it made the room, or
+    // between the area and its first mark.
     if (i % 2) {
-      put(join(skills, ".okra-staging/manifest"), i % 4 === 1 ? "" : heading.slice(0, i % 40));
+      mkdirSync(join(skills, ".okra-staging"), { recursive: true });
       symlinkSync(markOf(".okra-staging"), join(skills, ".okra-staging.mark"));
+      for (let k = 0; k < i % 4; k++)
+        symlinkSync(
+          markOf(roomOf(`${k}`)),
+          join(skills, ".okra-staging", `${roomOf(`${k}`)}.mark`),
+        );
     }
     okra(...add());
     if (same(hidden(skills, ".skill-lock.json"), []) && unlocked() === 0) good++;
@@ -400,41 +407,75 @@ if (asked("two at once")) {
   report("two adds at once: all ten whole and in the lock", good, 10);
 }
 
-// ---- 5. in an area of okra's own, only what its manifest names is okra's
+// ---- 5. in an area of okra's own, only a room with okra's mark is okra's
 
-const roomOf = (digit: string) => `0-${digit.repeat(32)}`;
+const older = ["okra made each folder named here, and removes it", roomOf("b"), roomOf("c"), ""];
+/** What somebody may have put in the area as "manifest", which no okra makes. */
+const manifests: ((at: string, away: string) => void)[] = [
+  (at) => put(at, ""),
+  (at) => put(at, "\n\nmy own text\n"),
+  (at) => put(at, "o\nmy own text\n"),
+  (at) => put(at, "okra\nmy own text\n"),
+  (at) => put(at, older.join("\n")),
+  (at) => put(at, older.join("\n").slice(0, 60)),
+  (at, away) => (
+    put(join(away, "manifest"), older.join("\n")),
+    symlinkSync(join(away, "manifest"), at)
+  ),
+  (at) => put(join(at, "note"), "mine"),
+];
 /** planted puts an area of okra's in dir with what somebody else put there; whole is a room of okra's. */
-function planted(dir: string, manifestIsLink: boolean) {
+function planted(dir: string, turn: number) {
   const area = join(dir, ".okra-staging");
   const away = join(outside, "area");
+  const mark = (name: string, text = markOf(name)) => symlinkSync(text, join(area, `${name}.mark`));
   mkdirSync(area, { recursive: true });
   symlinkSync(markOf(".okra-staging"), join(dir, ".okra-staging.mark"));
   for (const f of ["a/note", "a/new/x", "b/note", "b/old/x", "c/sub/x"]) put(join(away, f), "mine");
   const swapped = join(area, roomOf("a"));
   const whole = join(area, roomOf("b"));
-  const named = join(area, roomOf("c"));
   symlinkSync(join(away, "a"), join(area, "123"));
-  put(join(area, "2024-01-05/note"), "mine");
-  put(join(area, "2024-01-05/photos/1"), "mine");
-  put(join(area, "7"), "mine");
-  put(join(named, "note"), "mine");
+  for (const n of ["2024-01-05/note", "2024-01-05/photos/1", "7", "my notes/1", "Été ☀/é", "note"])
+    put(join(area, n), "mine");
+  mark(roomOf("a"));
   symlinkSync(join(away, "b"), swapped);
+  mark(roomOf("b"));
   put(join(whole, "0-o1%2Fr1/a"), "okra's");
   put(join(whole, "deep/er/x"), "okra's");
   symlinkSync(join(away, "c"), join(whole, "deep/link"));
   symlinkSync("../../../../outside/area/c/sub/x", join(whole, "deep/er/file"));
-  const manifest = join(area, "manifest");
-  const text = (rooms: string[]) => [heading, ...rooms, ""].join("\n");
-  if (manifestIsLink) {
-    put(join(away, "manifest"), text(["2024-01-05", roomOf("a"), roomOf("b"), roomOf("c")]));
-    symlinkSync(join(away, "manifest"), manifest);
-  } else put(manifest, text([roomOf("a"), roomOf("b")]));
-  const kept = [join(area, "123"), join(area, "2024-01-05"), join(area, "7"), named, swapped];
-  if (manifestIsLink) kept.push(manifest, whole);
+  manifests[turn % manifests.length]!(join(area, "manifest"), away);
+  // Folders named as rooms are, with no mark, or one that says something else.
+  const kept = ["123", "2024-01-05", "7", "my notes", "Été ☀", "note", "manifest"].map((n) =>
+    join(area, n),
+  );
+  kept.push(swapped);
+  const forged = [
+    undefined,
+    markOf(roomOf("b")),
+    markOf(`../${roomOf("3")}`),
+    `${markOf(roomOf("4"))}\n`,
+    away,
+  ];
+  forged.forEach((text, i) => {
+    const room = roomOf(`${i + 1}`);
+    put(join(area, room, "note"), "mine");
+    kept.push(join(area, room));
+    if (text === undefined) return;
+    mark(room, text);
+    kept.push(join(area, `${room}.mark`));
+  });
+  // A mark that is a file, and marks whose names lead out of the area.
+  put(join(area, roomOf("9"), "note"), "mine");
+  put(join(area, `${roomOf("9")}.mark`), markOf(roomOf("9")));
+  mark("..");
+  mark("2024-01-05");
+  for (const n of [roomOf("9"), `${roomOf("9")}.mark`, "...mark", "2024-01-05.mark"])
+    kept.push(join(area, n));
   return {
     kept,
     look: () => [tree(outside), ...kept.map((p) => tree(p))],
-    swept: () => manifestIsLink || !existsSync(whole),
+    swept: () => !existsSync(whole),
   };
 }
 const six = () => (checkouts(6), [] as string[]);
@@ -459,7 +500,7 @@ if (asked("planted"))
     for (let i = 0; i < kills; i++) {
       fresh();
       const args = before();
-      const plants = planted(dir, i % 2 === 1);
+      const plants = planted(dir, i);
       const was = plants.look();
       if (await stopped(args, "SIGKILL", random() * whole)) landed++;
       const between = same(was, plants.look());
@@ -582,17 +623,17 @@ if (asked("list")) {
     ["repo", "list"],
     ["repo", "clean", "--all", "--dry-run"],
   ];
-  for (const args of lists) {
+  for (const [i, args] of lists.entries()) {
     fresh();
     withSkills();
     checkouts(6);
-    const plants = [planted(skills, false), planted(join(home, "other"), false)];
+    const plants = [planted(skills, i), planted(join(home, "other"), i)];
     for (const f of ["mine/SKILL.md", ".notes/x", "s1/extra", ".okra-1/new/z"])
       put(join(skills, f), "mine");
     const all = () =>
       Object.fromEntries(
         Object.entries(tree(home)).filter(
-          ([k]) => !k.includes(roomOf("b")) && !k.endsWith("/manifest"),
+          ([k]) => !k.includes(roomOf("b")) && !k.endsWith(`${roomOf("a")}.mark`),
         ),
       );
     const was = all();
@@ -602,68 +643,186 @@ if (asked("list")) {
   report("a list changes nothing but okra's own rooms", kept, lists.length);
 }
 
-// ---- 8. what an okra before staging rooms left
+// ---- 8. a skill that okra cannot prove it made is somebody's own
 
-if (asked("half")) {
-  let whole = 0;
-  let mine = 0;
-  for (let i = 0; i < kills; i++) {
-    fresh();
-    sources("1");
-    // s0 lacks files, s1 has the beginning of one, s2 a write that did not end,
-    // s3 is whole and in no lock; s4 has a file of somebody's, s5 a line, s6 a link.
-    for (const n of names.slice(0, 7))
-      for (const [f, text] of Object.entries(tree(sourceOf(n))))
-        if (text !== "folder" && (n !== "s0" || f === "SKILL.md" || random() < 0.5))
-          put(join(skills, n, f), text);
-    writeFileSync(join(skills, "s1/d1/f1"), "1");
-    rmSync(join(skills, "s2/d2/f2"));
-    put(join(skills, "s2/d2/f2.tmp4021"), "1 ");
-    put(join(skills, "s4/mine"), "mine");
-    writeFileSync(join(skills, "s5/d1/f1"), "1 1 and more");
-    symlinkSync(outside, join(skills, "s6/link"));
-    const was = ["s4", "s5", "s6"].map((n) => tree(join(skills, n)));
-    okra(...add());
-    const others = names.filter((n) => !["s4", "s5", "s6"].includes(n));
-    if (
-      same(Object.keys(locked()).sort(), others) &&
-      others.every((n) => same(tree(join(skills, n)), tree(sourceOf(n))))
-    )
-      whole++;
-    if (
-      same(
-        was,
-        ["s4", "s5", "s6"].map((n) => tree(join(skills, n))),
-      )
-    )
-      mine++;
-  }
-  report("add completes a half skill that no lock names", whole, kills);
-  report("add leaves a skill with anything else in it", mine, kills);
+/** What somebody may have at a skill's place, the source's own text among it. */
+const looks: Record<string, (at: string, from: string) => void> = {
+  "an empty folder": (at) => mkdirSync(at, { recursive: true }),
+  "no SKILL.md": (at) => put(join(at, "note"), "mine"),
+  "an empty SKILL.md": (at) => put(join(at, "SKILL.md"), ""),
+  "SKILL.md alone": (at, from) => copy(from, at, (f) => f === "SKILL.md"),
+  "the start of SKILL.md": (at, from) =>
+    put(join(at, "SKILL.md"), readFileSync(join(from, "SKILL.md"), "utf8").slice(0, 9)),
+  "an exact copy": (at, from) => copy(from, at, () => true),
+  "half of the files": (at, from) => copy(from, at, (f) => f === "SKILL.md" || f.startsWith("d1")),
+  "a write that did not end": (at, from) => (
+    copy(from, at, (f) => f !== "d2/f2"),
+    put(join(at, "d2/f2.tmp4021"), "1 ")
+  ),
+  "a copy and an empty folder": (at, from) => (
+    copy(from, at, () => true),
+    mkdirSync(join(at, "mine here"))
+  ),
+  "a copy and a file": (at, from) => (copy(from, at, () => true), put(join(at, "Été ☀"), "mine")),
+  "a file": (at) => put(at, "mine"),
+  "a link to a folder": (at) => (
+    put(join(outside, "own/SKILL.md"), "mine"),
+    symlinkSync("../outside/own", at)
+  ),
+  "a link to nothing": (at) => symlinkSync("../nowhere", at),
+};
+function copy(from: string, to: string, wanted: (file: string) => boolean) {
+  for (const [f, text] of Object.entries(tree(from)))
+    if (text !== "folder" && wanted(f)) put(join(to, f), text);
 }
-// --earlier=FILE is a build of an earlier okra, which leaves its own remains.
+/** Each path at at with its bytes and its inode: the same text put there again is a change. */
+const things = (at: string) =>
+  Object.entries(tree(at)).map(([p, text]) => [p, text, lstatSync(join(at, p)).ino]);
+const spaced = ["my own skill", "Séance ☀"];
+function handMade(turn: number) {
+  sources("1");
+  for (const n of spaced) put(join(sourceOf(n), "SKILL.md"), "no name in front\n");
+  okra(...add().slice(0, 2), ...names.slice(5).map(sourceOf));
+  sources("2");
+  const all = Object.entries(looks);
+  const mine = [...names.slice(0, 5), ...spaced];
+  mine.forEach((n, i) => {
+    const at = join(skills, n);
+    all[(turn * mine.length + i) % all.length]![1](at, sourceOf(n));
+  });
+  return {
+    mine,
+    look: () => [tree(outside), ...mine.map((n) => things(join(skills, n)))],
+    out: () => mine.every((n) => !(n in locked())),
+  };
+}
+const named = (text: string, n: string) =>
+  text.includes(`Left alone: ${join(skills, n)} (`) &&
+  text.includes(`okra skills remove ${spaced.includes(n) ? `'${n}'` : n})`);
+if (asked("hand-made")) {
+  const everything = () => [...names, ...spaced].map(sourceOf);
+  // Whether the command would act on the skills by name, and so names them.
+  const acts: [string, string[], boolean][] = [
+    ["add", ["skills", "add", ...everything()], true],
+    ["update", ["skills", "update"], false],
+    ["update --force", ["skills", "update", "--force"], false],
+    ["remove of another", ["skills", "remove", "s5"], false],
+    ["remove PATH", ["skills", "remove", join(home, "src")], true],
+    ["list", ["skills"], false],
+  ];
+  for (const [name, args, tells] of acts) {
+    const took = [0, 1, 2].map((i) => (fresh(), handMade(i), timed(args)));
+    let kept = 0;
+    let said = 0;
+    let landed = 0;
+    for (let i = 0; i < kills; i++) {
+      fresh();
+      const own = handMade(i);
+      const was = own.look();
+      if (await stopped(args, "SIGKILL", random() * Math.min(...took))) landed++;
+      const between = same(was, own.look()) && own.out();
+      const done = okra(...args);
+      if (done.status === 0 && (!tells || own.mine.every((n) => named(done.stderr, n)))) said++;
+      okra("skills", "update");
+      if (between && same(was, own.look()) && own.out()) kept++;
+    }
+    report(
+      `hand-made skills untouched and in no lock after ${name}`,
+      kept,
+      kills,
+      `${landed} landed`,
+    );
+    report(`${tells ? "hand-made skills named, and " : ""}exit 0 by ${name}`, said, kills);
+  }
+  // Somebody makes the folder while okra writes the files that are to go there.
+  let raced = 0;
+  let during = 0;
+  for (let i = 0; i < 10; i++) {
+    fresh();
+    for (let k = 0; k < 1500; k++) put(join(sourceOf("s1"), `d${k % 9}/f${k}`), "okra's");
+    put(join(sourceOf("s1"), "SKILL.md"), "no name in front\n");
+    const child = spawn(binary, ["skills", "add", sourceOf("s1")], { env, stdio: "ignore" });
+    const ended = new Promise<number | null>((done) => child.once("close", done));
+    const area = join(skills, ".okra-staging");
+    const until = performance.now() + 20_000;
+    while (performance.now() < until)
+      if (list(area).some((r) => existsSync(join(area, r, "new")))) break;
+      else await Bun.sleep(0);
+    const at = join(skills, "s1");
+    if (!existsSync(at)) {
+      during++;
+      put(join(at, "SKILL.md"), "mine");
+    }
+    if ((await ended) === 0 && same(tree(at), { "": "folder", "SKILL.md": "mine" })) raced++;
+  }
+  report("a skill made by hand while okra writes it is untouched", raced, 10, `${during} landed`);
+  // NAME is the owner's own word, so it goes; a link goes and not what is behind it.
+  let gone = 0;
+  const each = Object.entries(looks);
+  for (const [, make] of each)
+    for (const n of ["s1", spaced[0]!]) {
+      fresh();
+      sources("1");
+      put(join(sourceOf(n), "SKILL.md"), "x y z, more than nine\n");
+      mkdirSync(skills, { recursive: true });
+      make(join(skills, n), sourceOf(n));
+      put(join(skills, "s2/SKILL.md"), "mine");
+      const behind = tree(outside);
+      const done = okra("skills", "remove", n);
+      if (
+        done.status === 0 &&
+        done.stderr.includes(`Not in the lock: ${n} `) &&
+        lstatSync(join(skills, n), { throwIfNoEntry: false }) === undefined &&
+        same(behind, tree(outside)) &&
+        existsSync(join(skills, "s2/SKILL.md")) &&
+        same(hidden(skills, ".skill-lock.json"), [])
+      )
+        gone++;
+    }
+  report("remove NAME takes a hand-made skill, and says so", gone, each.length * 2);
+}
+// --earlier=FILE is a build of an okra that left no record of what it installed.
+// What its killed add left at a skill's name has the form of somebody's own.
 const earlier = arg("earlier");
 if (earlier && asked("earlier")) {
   let good = 0;
   let left = 0;
-  fresh();
-  sources("1");
-  const start = performance.now();
-  spawnSync(earlier, add(), { env, cwd: home });
-  const long = performance.now() - start;
+  const long = Math.min(
+    ...[0, 1, 2].map(() => {
+      fresh();
+      sources("1");
+      const start = performance.now();
+      spawnSync(earlier, add(), { env, cwd: home });
+      return performance.now() - start;
+    }),
+  );
   for (let i = 0; i < kills; i++) {
     fresh();
     sources("1");
     await stopped(add(), "SIGKILL", long * (0.3 + 0.7 * random()), resolve(earlier));
-    if (unlocked() > 0) left++;
-    okra(...add());
+    const strays = installed().filter((n) => !(n in locked()));
+    const was = strays.map((n) => things(join(skills, n)));
+    if (strays.length) left++;
+    const done = okra(...add());
+    const rest = names.filter((n) => !strays.includes(n));
     if (
-      same(Object.keys(locked()).sort(), names) &&
-      names.every((n) => same(tree(join(skills, n)), tree(sourceOf(n))))
+      done.status === 0 &&
+      same(
+        was,
+        strays.map((n) => things(join(skills, n))),
+      ) &&
+      strays.every((n) => named(done.stderr, n)) &&
+      same(Object.keys(locked()).sort(), rest) &&
+      rest.every((n) => same(tree(join(skills, n)), tree(sourceOf(n))))
     )
       good++;
   }
-  report("add completes what a killed add of --earlier left", good, kills, `${left} left some`);
+  report(
+    "what a killed add of --earlier left is left and named, the rest installed",
+    good,
+    kills,
+    `${left} left some`,
+  );
 }
 
 rmSync(work, { recursive: true, force: true });

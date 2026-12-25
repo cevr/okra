@@ -69,17 +69,23 @@ Each names the line of `parity/interrupted.ts` that must fail, or the law of a p
 - `list-skips-the-stale-sweep`: `okra skills` leaves what a killed add left.
 - `lock-not-reconciled-first`: a writing skills command starts on a lock that differs from the folder.
 - `ctrl-c-leaves-staging`: Ctrl-C ends a skills command without settling its work.
-- `room-needs-no-record`, `list-sweeps-what-is-not-recorded`: any folder in okra's area is a room, for a writing command and for `okra skills`.
-- `room-may-be-a-link`: a link in the place of a recorded room is taken for the room.
-- `manifest-may-be-a-link`: a manifest somebody linked in says what okra removes.
-- `half-a-manifest-is-not-okras`: a run that ended while it made the manifest leaves its area for good.
-- `room-made-before-its-record`: a run that ends between the two leaves a folder nobody can prove is okra's (law in `ergo/staging`).
+- `room-needs-no-mark`, `list-sweeps-what-has-no-mark`: any folder named as a room is one, for a writing command and for `okra skills`.
+- `any-link-marks-a-room`, `mark-text-by-its-beginning`: a mark that names another room, or says more than okra's, counts.
+- `room-may-be-a-link`: a link in the place of a marked room is taken for the room.
+- `mark-may-name-any-path`: a mark for a name okra never gives a room is taken for okra's.
+- `manifest-is-okras`: a file called `manifest` in the area goes with it.
+- `mark-with-no-room-stays`: a run that ended between the mark and the room leaves its area for good.
+- `room-made-before-its-mark`: a run that ends between the two leaves a folder nobody can prove is okra's.
 - `removal-descends-a-link`, `removal-goes-by-way-of-a-link`: a link inside a tree, or on the way to it, leads okra to the owner's files.
 - `removal-crosses-to-another-disk`: a disk mounted in a tree is emptied (test in `ergo/tree`).
 - `fetch-resets-a-linked-clone`: `repo fetch` runs `git reset --hard` in the owner's clone behind a link.
 - `another-remover`: a command calls the host's remove itself (`parity/removals.ts`).
-- `half-skill-counts-as-installed`: `skills add` leaves the half skill of an earlier okra.
-- `half-skill-may-hold-anything`: `skills add` replaces a folder that holds something of the owner's.
+- `install-takes-any-folder`, `install-goes-by-looks`: `skills add` replaces a folder that okra did not make, always or when it has no SKILL.md.
+- `lock-not-asked`: every skill is taken for one the lock has.
+- `late-folder-taken`: a folder made by hand while okra writes the files is replaced.
+- `passed-over-not-named`: `skills add` says only `Nothing to install.` of a hand-made skill.
+- `remove-path-takes-any-folder`: `skills remove PATH` removes skills in no lock.
+- `remove-does-not-tell`: `skills remove NAME` is silent about a skill in no lock.
 
 ## SHIP: the package launcher (`bun parity/launcher.ts --mutants`; no earlier probe ran the package layout)
 

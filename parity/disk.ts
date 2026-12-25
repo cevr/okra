@@ -135,10 +135,13 @@ const whole = (at: string, note: (left: Snapshot) => boolean): Case["declared"] 
 // order the folder lists its entries; the port goes on and frees the rest. What
 // is left of a cleaned checkout is moved out of its place, so it can be fetched
 // again.
-// The room it is moved into has a random name, which okra's manifest must hold.
+// The room it is moved into has a random name, which okra's mark beside it must hold.
 const ownRoom = (left: Snapshot, path: string) =>
   path.replace(/(?<=\/\.okra-staging\/)0-[0-9a-f]{32}(?=\/)/, (room) =>
-    (left[".cache/repo/.okra-staging/manifest"] ?? "").split("\n").includes(room) ? "ROOM" : room,
+    left[`.cache/repo/.okra-staging/${room}.mark`] ===
+    `-> okra made ${room} beside this link and removes it`
+      ? "ROOM"
+      : room,
   );
 const freed = (kept: readonly string[], index: number): Case["declared"] => ({
   why: "clean frees all that the host lets go",

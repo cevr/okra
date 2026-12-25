@@ -18,6 +18,11 @@ func gone(path string) DiskRefused { DiskRefused{Path: path, Reason: "no such fi
 
 func denied(path string) DiskRefused { DiskRefused{Path: path, Reason: "permission denied"} }
 
+// NotOurs is something at a skill's place that okra did not put there: no lock
+// has it, and no room of okra's says that okra moved it in. Its looks prove
+// nothing, and no install changes it.
+type NotOurs { Path string }
+
 // There is whether path names anything, links followed.
 func There(path string) bool fails DiskRefused needs fs.Files {
 	let _ = fs.Files.Stat(path) catch {
@@ -104,52 +109,6 @@ func GoneName(g Gone) string { g.name }
 
 func FoundHash(f Found) string { f.hash }
 
-// PartOf is whether name's folder holds nothing but files, or the beginnings of
-// them: what an install that ended early leaves. okra before staging rooms left
-// such a folder with no note beside it. Putting files in its place loses nothing,
-// whoever made it, since all that is in it is in files.
-func PartOf(dir string, name string, files []File) bool needs fs.Files | fs.Entries {
-	let folder = filepath.Join([]string{dir, name})
-	let mut want = Map[string, string]{}
-	for f in files { want[f.Path] = f.Content }
-	name != "" && holdsOnly(folder, "", want)
-}
-
-func holdsOnly(path string, inside string, want Map[string, string]) bool needs fs.Files | fs.Entries {
-	let seen = fs.Entries.ReadEntry(path) catch {
-	case _:
-		return false
-	}
-	if seen.Kind == fs.DirEntry {
-		let entries = fs.Files.ReadDir(path) catch {
-		case _:
-			return false
-		}
-		for entry in entries { if !holdsOnly(filepath.Join([]string{path, entry}), if inside == "" { entry } else { inside + "/" + entry }, want) { return false } }
-		return true
-	}
-	if seen.Kind != fs.FileEntry { return false }
-	let text = fs.Files.ReadFile(path) catch {
-	case _:
-		return false
-	}
-	match want.Get(asked(inside)) {
-	case None:
-		false
-	case Some[string] as w:
-		strings.HasPrefix(w.Value, text)
-	}
-}
-
-// asked is the path that a file was written for: a write that ended early leaves
-// PATH.tmp and digits.
-func asked(path string) string {
-	let at = strings.LastIndex(path, ".tmp")
-	if at < 0 || at+4 == len(path) { return path }
-	for c in path[at+4:] { if c < '0' || c > '9' { return path } }
-	path[:at]
-}
-
 // Look reads name's folder; one that is not there has no files.
 func Look(dir string, name string) Found fails DiskRefused needs fs.Files {
 	let folder = filepath.Join([]string{dir, name})
@@ -171,11 +130,13 @@ func Holds(f Found, files []File) Option[Placed] {
 
 // Place makes files the whole of dir/name. They are written in a room and
 // moved in when all are there, so a run that fails or is killed never leaves a
-// part of a skill. What was there before moves out first. The room stays until
-// the lock is saved: Undo takes the skill back out if it cannot be.
-func Place(dir string, name string, files []File, from Origin) Placed fails DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+// part of a skill. What was there before moves out first, and only if it is
+// okra's: ours says that the lock has the skill. The room stays until the lock is
+// saved: Undo takes the skill back out if it cannot be.
+func Place(dir string, name string, files []File, from Origin, ours bool) Placed fails DiskRefused | NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	let folder = filepath.Join([]string{dir, name})
 	let placed = Placed{name: name, hash: Hash(files)}
+	if !ours { try free(dir, name) }
 	try folderAt(dir)
 	if try There(folder) {
 		tree.Check(folder) catch {
@@ -184,16 +145,40 @@ func Place(dir string, name string, files []File, from Origin) Placed fails Disk
 		}
 	}
 	let room = try roomFor(dir, name)
-	moveIn(dir, folder, room, files, noteText(placing, placed, from)) catch {
+	moveIn(dir, name, room, files, noteText(placing, placed, from), ours) catch {
 	case DiskRefused as e:
+		staging.Close(dir, room)
+		return e
+	case NotOurs as e:
 		staging.Close(dir, room)
 		return e
 	}
 	placed
 }
 
-func moveIn(dir string, folder string, room string, files []File, note string) fails DiskRefused needs fs.Files | fs.Writes | staging.Ground {
+// Taken is whether anything is at name's place, a link to nothing counted.
+func Taken(dir string, name string) bool needs fs.Files { here(filepath.Join([]string{dir, name})) }
+
+// free fails where something is at name's place, unless a room says that this
+// run moved it in: two sources of one command may have one name.
+func free(dir string, name string) fails NotOurs needs fs.Files | fs.Entries | staging.Ground {
+	let folder = filepath.Join([]string{dir, name})
+	if !here(folder) { return }
+	for room in staging.Rooms(dir) {
+		match noteOf(room) {
+		case Some[note] as n:
+			if n.Value.Kind == placing && n.Value.Name == name && !here(incomingAt(room)) { return }
+		case None:
+		}
+	}
+	return NotOurs{Path: folder}
+}
+
+func moveIn(dir string, name string, room string, files []File, note string, ours bool) fails DiskRefused | NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+	let folder = filepath.Join([]string{dir, name})
 	try fill(dir, incomingAt(room), files)
+	// Somebody may have made the folder while the files were written.
+	if !ours { try free(dir, name) }
 	let before = here(folder)
 	try noted(room, note, before)
 	if before { let _ = try moved(dir, folder, formerAt(room)) }
@@ -242,7 +227,7 @@ func isASCII(text string) bool {
 // lock is saved.
 func Clear(dir string, name string) Gone fails DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	let folder = filepath.Join([]string{dir, name})
-	if !(try There(folder)) { return Gone{name: name, was: false} }
+	if !(try There(folder)) && !here(folder) { return Gone{name: name, was: false} }
 	tree.Check(folder) catch {
 	case tree.Kept as k:
 		return denied(k.Path)

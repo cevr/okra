@@ -7,7 +7,10 @@ import { run } from "./process";
 const root = join(import.meta.dir, "..");
 const scratch = process.env.OKRA_PARITY_SCRATCH ?? "/tmp/opencode/linear-port";
 const compiler = join(scratch, "ergo");
-const only = process.argv.find((a) => a.startsWith("--only="))?.slice(7);
+const only = process.argv
+  .find((a) => a.startsWith("--only="))
+  ?.slice(7)
+  .split(",");
 /**
  * guard is the case of interrupted.ts, and fails is the line of it that must fail;
  * or guard is "test PACKAGE" for a law of a package, or "removals" for that check.
@@ -32,8 +35,8 @@ const mutants: Mutant[] = [
   {
     name: "mark-text-not-checked",
     file: "staging/staging.ergo",
-    from: "Ground.Link(at(dir, area+suffix)) == Some[string]{Value: markText(area)}",
-    to: "Ground.Link(at(dir, area+suffix)) != None",
+    from: "if marked(dir, area) { out = out.Append(area) }",
+    to: "if Ground.Link(at(dir, area+suffix)) != None { out = out.Append(area) }",
     guard: "look-alikes",
     fails: "look-alikes untouched by repo clean --days 30",
   },
@@ -78,52 +81,132 @@ const mutants: Mutant[] = [
     fails: "SIGINT during skills add: nothing hidden is left, at once",
   },
   {
-    name: "room-needs-no-record",
+    name: "room-needs-no-mark",
     file: "staging/staging.ergo",
-    from: "slices.Contains(n.Rooms, name) && isFolder(at(area, name))",
-    to: "(slices.Contains(n.Rooms, name) || true) && isFolder(at(area, name))",
+    from: "isRoom(name) && marked(area, name) && isFolder(at(area, name))",
+    to: "isRoom(name) && isFolder(at(area, name))",
     guard: "planted",
     fails: "planted in okra's area, untouched by skills",
   },
   {
-    name: "list-sweeps-what-is-not-recorded",
+    name: "list-sweeps-what-has-no-mark",
     file: "staging/staging.ergo",
-    from: "slices.Contains(n.Rooms, name) && isFolder(at(area, name))",
-    to: "(slices.Contains(n.Rooms, name) || true) && isFolder(at(area, name))",
+    from: "isRoom(name) && marked(area, name) && isFolder(at(area, name))",
+    to: "isRoom(name) && isFolder(at(area, name))",
     guard: "list",
     fails: "a list changes nothing but okra's own rooms",
   },
   {
+    name: "any-link-marks-a-room",
+    file: "staging/staging.ergo",
+    from: "isRoom(name) && marked(area, name) && isFolder(at(area, name))",
+    to: "isRoom(name) && Ground.Link(at(area, name+suffix)) != None && isFolder(at(area, name))",
+    guard: "planted",
+    fails: "planted in okra's area, untouched by skills",
+  },
+  {
+    name: "mark-text-by-its-beginning",
+    file: "staging/staging.ergo",
+    from: "{ Ground.Link(at(dir, name+suffix)) == Some[string]{Value: markText(name)} }",
+    to: '{\n\tlet text = match Ground.Link(at(dir, name+suffix)) {\n\tcase Some[string] as t:\n\t\tt.Value\n\tcase None:\n\t\t""\n\t}\n\tstrings.HasPrefix(text, markText(name))\n}',
+    guard: "planted",
+    fails: "planted in okra's area, untouched by skills",
+  },
+  {
     name: "room-may-be-a-link",
     file: "staging/staging.ergo",
-    from: "slices.Contains(n.Rooms, name) && isFolder(at(area, name))",
-    to: "slices.Contains(n.Rooms, name)",
+    from: "isRoom(name) && marked(area, name) && isFolder(at(area, name))",
+    to: "isRoom(name) && marked(area, name)",
     guard: "planted",
     fails: "planted in okra's area, untouched by skills",
   },
   {
-    name: "manifest-may-be-a-link",
+    name: "mark-may-name-any-path",
     file: "staging/staging.ergo",
-    from: "\tif seen.Kind != fs.FileEntry { return Strange }\n",
-    to: "\tif seen.Kind == fs.DirEntry { return Strange }\n",
+    from: "isRoom(room) && marked(area, room) && !isFolder(at(area, room))",
+    to: "marked(area, room) && (!isRoom(room) || !isFolder(at(area, room)))",
     guard: "planted",
     fails: "planted in okra's area, untouched by skills",
   },
   {
-    name: "half-a-manifest-is-not-okras",
+    name: "manifest-is-okras",
     file: "staging/staging.ergo",
-    from: "!strings.HasPrefix(heading, lines[0])",
-    to: "lines[0] != heading",
+    from: "\t\tfor room in looseIn(path) { removed(dir, at(path, room+suffix)) }\n",
+    to: '\t\tfor room in looseIn(path) { removed(dir, at(path, room+suffix)) }\n\t\tremoved(dir, at(path, "manifest"))\n',
+    guard: "planted",
+    fails: "planted in okra's area, untouched by skills",
+  },
+  {
+    name: "mark-with-no-room-stays",
+    file: "staging/staging.ergo",
+    from: "\t\tfor room in looseIn(path) { removed(dir, at(path, room+suffix)) }\n",
+    to: "",
     guard: "nothing-left",
     fails: "add leaves nothing hidden, a hundred times",
   },
   {
-    name: "room-made-before-its-record",
+    name: "room-made-before-its-mark",
     file: "staging/staging.ergo",
-    from: '\t// A line of its own, whatever a run that ended left before it.\n\tlet first = if manifestOf(area) == Missing { heading } else { "" }\n\ttry fs.Writes.AppendFile(at(area, manifest), first+"\\n"+name+"\\n")\n\tlet room = at(area, name)\n\ttry fs.Writes.Mkdir(room, fs.PrivateDir()) catch {\n\tcase fs.Exists:\n\t\treturn fs.Failed{Path: room, Reason: "file exists"}\n\t}\n',
-    to: '\tlet room = at(area, name)\n\ttry fs.Writes.Mkdir(room, fs.PrivateDir()) catch {\n\tcase fs.Exists:\n\t\treturn fs.Failed{Path: room, Reason: "file exists"}\n\t}\n\t// A line of its own, whatever a run that ended left before it.\n\tlet first = if manifestOf(area) == Missing { heading } else { "" }\n\ttry fs.Writes.AppendFile(at(area, manifest), first+"\\n"+name+"\\n")\n',
+    from: '\ttry Ground.Tie(at(area, name+suffix), markText(name))\n\tlet room = at(area, name)\n\ttry fs.Writes.Mkdir(room, fs.PrivateDir()) catch {\n\tcase fs.Exists:\n\t\treturn fs.Failed{Path: room, Reason: "file exists"}\n\t}\n',
+    to: '\tlet room = at(area, name)\n\ttry fs.Writes.Mkdir(room, fs.PrivateDir()) catch {\n\tcase fs.Exists:\n\t\treturn fs.Failed{Path: room, Reason: "file exists"}\n\t}\n\ttry Ground.Tie(at(area, name+suffix), markText(name))\n',
     guard: "test staging",
     fails: "OnlyRecordedGoes",
+  },
+  {
+    name: "install-takes-any-folder",
+    file: "skills/folder.ergo",
+    from: "\tif !here(folder) { return }\n\tfor room",
+    to: '\tif name != "" { return }\n\tfor room',
+    guard: "hand-made",
+    fails: "hand-made skills untouched and in no lock after add",
+  },
+  {
+    name: "install-goes-by-looks",
+    file: "skills/folder.ergo",
+    from: "\tif !here(folder) { return }\n\tfor room",
+    to: '\tif !here(folder) || !here(folder+"/SKILL.md") { return }\n\tfor room',
+    guard: "hand-made",
+    fails: "hand-made skills untouched and in no lock after add",
+  },
+  {
+    name: "lock-not-asked",
+    file: "cli/skills_add.ergo",
+    from: "skills.Get(had, name) != None",
+    to: "skills.Get(had, name) != None || true",
+    guard: "hand-made",
+    fails: "hand-made skills untouched and in no lock after add",
+  },
+  {
+    name: "late-folder-taken",
+    file: "skills/folder.ergo",
+    from: "\t// Somebody may have made the folder while the files were written.\n\tif !ours { try free(dir, name) }\n",
+    to: "",
+    guard: "hand-made",
+    fails: "a skill made by hand while okra writes it is untouched",
+  },
+  {
+    name: "passed-over-not-named",
+    file: "cli/skills_add.ergo",
+    from: "\tif len(choices) != 1 || !choices[0].Installed { return }\n",
+    to: "\tif len(choices) != 1 || choices[0].Installed { return }\n",
+    guard: "hand-made",
+    fails: "hand-made skills named, and exit 0 by add",
+  },
+  {
+    name: "remove-path-takes-any-folder",
+    file: "cli/skills.ergo",
+    from: "\t\t\tif skills.Get(had, c.Name) == None {\n",
+    to: "\t\t\tif skills.Get(had, c.Name) == None && !contains(installed, c.Name) {\n",
+    guard: "hand-made",
+    fails: "hand-made skills untouched and in no lock after remove PATH",
+  },
+  {
+    name: "remove-does-not-tell",
+    file: "cli/skills.ergo",
+    from: "if skills.Was(gone) && skills.Get(had, name) == None {",
+    to: "if !skills.Was(gone) && skills.Get(had, name) == None {",
+    guard: "hand-made",
+    fails: "remove NAME takes a hand-made skill, and says so",
   },
   {
     name: "removal-descends-a-link",
@@ -165,22 +248,6 @@ const mutants: Mutant[] = [
     guard: "removals",
     fails: "fs.Writes.Remove",
   },
-  {
-    name: "half-skill-counts-as-installed",
-    file: "cli/skills_add.ergo",
-    from: "{ !contains(have.Managed, name) && skills.PartOf(setup.Dir, name, files) }",
-    to: '{ !contains(have.Managed, name) && name == "" && skills.PartOf(setup.Dir, name, files) }',
-    guard: "half",
-    fails: "add completes a half skill that no lock names",
-  },
-  {
-    name: "half-skill-may-hold-anything",
-    file: "skills/folder.ergo",
-    from: "\tmatch want.Get(asked(inside)) {\n\tcase None:\n\t\tfalse\n",
-    to: "\tmatch want.Get(asked(inside)) {\n\tcase None:\n\t\ttrue\n",
-    guard: "half",
-    fails: "add leaves a skill with anything else in it",
-  },
 ];
 // Every selected mutant runs; a surviving, unbuildable or uneditable mutant
 // is reported and the run goes on, so one run names every failure.
@@ -221,7 +288,7 @@ async function judge(mutant: Mutant, dir: string): Promise<string | undefined> {
     return `survived or wrong failure: ${result.out}${result.err}`;
   return undefined;
 }
-const selected = mutants.filter((m) => !only || m.name === only);
+const selected = mutants.filter((m) => !only || only.includes(m.name));
 if (!selected.length) throw new Error("No mutant selected");
 const failed: string[] = [];
 for (const mutant of selected) {
