@@ -4,6 +4,7 @@ import fs
 import okraport/counsel
 import okraport/schedule
 import okraport/taskfile
+import okraport/tree
 
 // launchd installs and removes a task's job through launchctl and its
 // property list in the LaunchAgents folder, as the reference's
@@ -111,7 +112,7 @@ func Install(a Agents, t schedule.Task, job schedule.Job) fails schedule.Failed 
 
 // Uninstall unloads the task's job when it is loaded and removes its
 // plist. A job that stays loaded keeps its plist and fails.
-func Uninstall(a Agents, id string) fails schedule.Failed needs exec.Runner | fs.Writes {
+func Uninstall(a Agents, id string) fails schedule.Failed needs exec.Runner | fs.Writes | fs.Files {
 	let plist = Plist(a, id)
 	if try Loaded(id) {
 		let r = launchctl([]string{"unload", plist}) catch {
@@ -122,7 +123,7 @@ func Uninstall(a Agents, id string) fails schedule.Failed needs exec.Runner | fs
 			return schedule.Fail("LAUNCHD_FAILED", "Cannot unload "+schedule.Label(id)+": "+why(r)+". Job is still running — plist not removed.")
 		}
 	}
-	fs.Writes.Remove(plist) catch {
+	tree.File(a.Dir, plist) catch {
 	case _:
 	}
 }

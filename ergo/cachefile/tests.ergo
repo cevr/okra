@@ -1,3 +1,4 @@
+import fs
 import fstest
 import okraport/repo
 import okraport/staging
@@ -7,7 +8,28 @@ import time
 // system. Catalog.LoadSeesSave runs here, never against an owner's cache.
 func NewMemory() Store {
 	let memory = fstest.NewMemory()
-	with context { staging.Ground: staging.NewTies(), Scheduler: time.NewManual(0) } { New(memory, memory, ".cache/repo") }
+	with context { staging.Ground: staging.NewTies(), Scheduler: time.NewManual(0) } { New(memory, memory, memory, ".cache/repo") }
 }
 
-let inMemory = context { repo.Catalog: NewMemory() }
+let inMemory = context { repo.Catalog: NewMemory(), locating: locatedInMemory() }
+
+// locating is where Locate finds a checkout whose folder is written in other
+// case. The memory's names keep their case; a Mac's disk hides a wrong answer.
+type locating {
+	FoundAt() string,
+	law FoundInAnyCase() { locating.FoundAt() == ".cache/repo/Acme/Gizmo" },
+}
+
+type located { at string } implements locating
+
+func FoundAt(l located) string { l.at }
+
+func locatedInMemory() located {
+	let memory = fstest.NewMemory()
+	with context { fs.Files: memory, fs.Writes: memory } {
+		fs.Writes.MkdirAll(".cache/repo/Acme/Gizmo") catch {
+		case _:
+		}
+		located{at: Locate(".cache/repo", repo.Spec{Registry: repo.GitHub, Name: "acme/gizmo", Version: None})}
+	}
+}

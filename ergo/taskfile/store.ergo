@@ -1,6 +1,7 @@
 import filepath
 import fs
 import okraport/schedule
+import okraport/tree
 import strings
 
 // Store keeps each task as <id>.json in the tasks folder, as the
@@ -86,10 +87,14 @@ func All(s Store) []schedule.Listed fails schedule.Failed {
 	out
 }
 
+func removed(s Store, file string) fails fs.NotFound | fs.Denied | fs.Failed {
+	with context { fs.Files: s.files, fs.Writes: s.writes } { try tree.File(s.dir, file) }
+}
+
 func Delete(s Store, id string) fails schedule.Failed {
 	try schedule.CheckID(id)
 	let file = path(s, id)
-	s.writes.Remove(file) catch {
+	removed(s, file) catch {
 	case fs.NotFound:
 		return schedule.Fail("REMOVE_FAILED", "Remove failed: "+Platform("NotFound", "remove", file))
 	case fs.Denied:

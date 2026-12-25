@@ -5,9 +5,9 @@ import okraport/staging
 import scope
 
 // Store keeps the repo index in metadata.json of the cache folder.
-type Store { files fs.Files, writes fs.Writes, host Context[staging.Ground | Scheduler], dir string } implements repo.Catalog
+type Store { files fs.Files, writes fs.Writes, entries fs.Entries, host Context[staging.Ground | Scheduler], dir string } implements repo.Catalog
 
-func New(files fs.Files, writes fs.Writes, dir string) Store needs staging.Ground | Scheduler { Store{files: files, writes: writes, host: scope.InForce[staging.Ground | Scheduler](), dir: dir} }
+func New(files fs.Files, writes fs.Writes, entries fs.Entries, dir string) Store needs staging.Ground | Scheduler { Store{files: files, writes: writes, entries: entries, host: scope.InForce[staging.Ground | Scheduler](), dir: dir} }
 
 let indexName = "metadata.json"
 
@@ -46,7 +46,7 @@ func Save(s Store, i repo.Index) fails repo.SaveFailed {
 }
 
 func saved(s Store, text string) fails fs.NotFound | fs.Denied | fs.Failed {
-	with context { fs.Files: s.files, fs.Writes: s.writes } {
+	with context { fs.Files: s.files, fs.Writes: s.writes, fs.Entries: s.entries } {
 		with s.host {
 			let turn = staging.Take(s.dir)
 			scope.OnExit() {

@@ -171,7 +171,7 @@ func cloned(info Option[RepoInfo], dest string, version string) bool needs exec.
 	}
 }
 
-func extract(t Transport, url string, dest string, registry string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes {
+func extract(t Transport, url string, dir string, dest string, registry string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	let response = try get(t, url, []http.Field{})
 	if response.Status != 200 { return registryError(registry, "download-tarball", "HTTP \(response.Status)") }
 	let result = exec.Runner.Run(exec.New("tar", []string{"-xzf", "-", "-C", dest, "--strip-components=1"}).WithStdin(response.Body)) catch {
@@ -179,7 +179,7 @@ func extract(t Transport, url string, dest string, registry string) fails Failed
 		return registryError(registry, "extract-tarball", "tar could not start")
 	}
 	if result.Status != 0 {
-		cachefile.Remove(dest) catch {
+		cachefile.Remove(dir, dest) catch {
 		case cachefile.RemoveFailed:
 		}
 		return registryError(registry, "extract-tarball", "tar exited with code \(result.Status)")
@@ -225,7 +225,7 @@ func stringRecord(v json.Value, key string) Map[string, string] fails jsview.Inv
 	out
 }
 
-func npm(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes {
+func npm(t Transport, spec repo.Spec, dir string, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	let version = match spec.Version {
 	case None:
 		"latest"
@@ -265,10 +265,10 @@ func npm(t Transport, spec repo.Spec, dest string) fails Failed needs http.Netwo
 		u.Value
 	}
 	if cloned(info, dest, chosen) { return }
-	try extract(t, tarball, dest, "npm")
+	try extract(t, tarball, dir, dest, "npm")
 }
 
-func pypi(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes {
+func pypi(t Transport, spec repo.Spec, dir string, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	let url = match spec.Version {
 	case None:
 		"https://pypi.org/pypi/" + spec.Name + "/json"
@@ -285,7 +285,7 @@ func pypi(t Transport, spec repo.Spec, dest string) fails Failed needs http.Netw
 	case None:
 		registryError("pypi", "get-download-url", "No source distribution (sdist) found — only wheels available")
 	case Some[string] as u:
-		try extract(t, u.Value, dest, "pypi")
+		try extract(t, u.Value, dir, dest, "pypi")
 	}
 }
 
@@ -335,7 +335,7 @@ func crateShape(doc json.Value) CrateShape fails jsview.Invalid {
 	CrateShape{Repository: try jsview.OptionalText(crate, "repository"), Homepage: try jsview.OptionalText(crate, "homepage"), Versions: versions}
 }
 
-func crates(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes {
+func crates(t Transport, spec repo.Spec, dir string, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	let doc = try metadata(t, "crates", "https://crates.io/api/v1/crates/"+spec.Name, []http.Field{http.Field{Name: "User-Agent", Value: "repo-cli/1.0.0"}})
 	let shape = crateShape(doc) catch {
 	case jsview.Invalid:
@@ -374,12 +374,13 @@ func crates(t Transport, spec repo.Spec, dest string) fails Failed needs http.Ne
 		}
 	}
 	if cloned(info, dest, version.Num) { return }
-	try extract(t, "https://crates.io"+version.Path, dest, "crates")
+	try extract(t, "https://crates.io"+version.Path, dir, dest, "crates")
 }
 
 // Fetch puts the source of spec at dest: a shallow clone of its
-// repository at the version's tag, else the registry's tarball.
-func Fetch(t Transport, spec repo.Spec, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes {
+// repository at the version's tag, else the registry's tarball. dir is the cache
+// folder that dest is in.
+func Fetch(t Transport, spec repo.Spec, dir string, dest string) fails Failed needs http.Network | exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	cachefile.Ensure(dest)
 	match spec.Registry {
 	case repo.GitHub:
@@ -388,10 +389,10 @@ func Fetch(t Transport, spec repo.Spec, dest string) fails Failed needs http.Net
 			return registryError("github", "clone", e.Message)
 		}
 	case repo.Npm:
-		try npm(t, spec, dest)
+		try npm(t, spec, dir, dest)
 	case repo.Pypi:
-		try pypi(t, spec, dest)
+		try pypi(t, spec, dir, dest)
 	case repo.Crates:
-		try crates(t, spec, dest)
+		try crates(t, spec, dir, dest)
 	}
 }

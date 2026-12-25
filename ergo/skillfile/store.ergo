@@ -27,9 +27,9 @@ func Dir(skillsDir Option[string], home Option[string]) string {
 // Store keeps the lock in .skill-lock.json of the skills folder.
 // Save works in a room of the folder, so a caller other than a test holds the
 // folder's turn (package staging).
-type Store { files fs.Files, writes fs.Writes, ground staging.Ground, dir string } implements skills.Locks
+type Store { files fs.Files, writes fs.Writes, entries fs.Entries, ground staging.Ground, dir string } implements skills.Locks
 
-func New(files fs.Files, writes fs.Writes, ground staging.Ground, dir string) Store { Store{files: files, writes: writes, ground: ground, dir: dir} }
+func New(files fs.Files, writes fs.Writes, entries fs.Entries, ground staging.Ground, dir string) Store { Store{files: files, writes: writes, entries: entries, ground: ground, dir: dir} }
 
 func lockPath(s Store) string { filepath.Join([]string{s.dir, lockName}) }
 
@@ -59,7 +59,7 @@ func Save(s Store, l skills.Lock) fails skills.LockFailed {
 	case fs.Denied:
 		return skills.LockFailed
 	}
-	with context { fs.Files: s.files, fs.Writes: s.writes, staging.Ground: s.ground } {
+	with context { fs.Files: s.files, fs.Writes: s.writes, fs.Entries: s.entries, staging.Ground: s.ground } {
 		staging.Replace(s.dir, lockName, skills.Encode(l)) catch {
 		case _:
 			return skills.LockFailed

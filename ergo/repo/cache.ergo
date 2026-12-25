@@ -9,7 +9,7 @@ import time
 //
 // Of a clean: Unfinished is a checkout an ended run was removing, which this
 // one removed, or on a dry run would. LeftAlone is what a clean did not touch,
-// since okra's index does not name it as okra's.
+// since okra's index does not name it as okra's, or only a link leads to it.
 type Note = Refetching{Spec Spec} | Fetching{Spec Spec} | Refreshing{Spec Spec} | RefreshFailed{Spec Spec} | Unfinished{Path string, DryRun bool} | LeftAlone{Path string}
 
 // Progress hears the steps of a fetch while it runs.

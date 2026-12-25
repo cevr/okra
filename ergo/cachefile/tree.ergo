@@ -82,9 +82,10 @@ func Size(path string) int needs fs.Files {
 // RemoveFailed is a tree the host would not remove.
 type RemoveFailed { Path string }
 
-func Remove(path string) fails RemoveFailed needs fs.Files | fs.Writes {
+// Remove removes the checkout at path in the cache folder dir.
+func Remove(dir string, path string) fails RemoveFailed needs fs.Files | fs.Writes | fs.Entries {
 	if !Exists(path) { return }
-	tree.Remove(path) catch {
+	tree.Remove(dir, path) catch {
 	case tree.Kept:
 		return RemoveFailed{Path: path}
 	}
@@ -100,6 +101,10 @@ func Inside(dir string, spec repo.Spec, path string) Option[string] needs fs.Fil
 	None
 }
 
+// Own is whether path is a real folder of the cache folder dir, with no link on
+// the way to it.
+func Own(dir string, path string) bool needs fs.Files { below(dir, path) && isFolder(path) && tree.Reached(dir, path) }
+
 func below(dir string, path string) bool {
 	let root = filepath.Clean(dir) + "/"
 	let clean = filepath.Clean(path)
@@ -107,9 +112,9 @@ func below(dir string, path string) bool {
 }
 
 // Retire moves the checkouts of old into a room of dir, so that none is found
-// half removed, and names the paths it left because they are not in dir. One
-// that cannot be moved is removed where it is, if the host allows that.
-func Retire(dir string, old []repo.Entry) []string needs fs.Files | fs.Writes | staging.Ground | Scheduler {
+// half removed, and names the paths it left because they are not in dir, or are
+// in it only through a link. One that cannot be moved is removed where it is, if the host allows that.
+func Retire(dir string, old []repo.Entry) []string needs fs.Files | fs.Writes | fs.Entries | staging.Ground | Scheduler {
 	let turn = staging.Take(dir)
 	scope.OnExit() { staging.Give(turn) }
 	let room = staging.Room(dir, "0") catch {
@@ -125,8 +130,12 @@ func Retire(dir string, old []repo.Entry) []string needs fs.Files | fs.Writes | 
 			if Exists(e.Path) { left = left.Append(e.Path) }
 			continue
 		}
-		if room != "" && movedTo(path, filepath.Join([]string{room, "\(i)-" + shortName(dir, path)})) { continue }
-		Remove(path) catch {
+		if !tree.Reached(dir, path) {
+			left = left.Append(path)
+			continue
+		}
+		if room != "" && movedTo(dir, path, filepath.Join([]string{room, "\(i)-" + shortName(dir, path)})) { continue }
+		Remove(dir, path) catch {
 		case RemoveFailed:
 		}
 	}
@@ -140,8 +149,8 @@ func shortName(dir string, path string) string {
 	if len(name) > 200 { "" } else { name }
 }
 
-func movedTo(path string, to string) bool needs fs.Writes {
-	fs.Writes.Rename(path, to) catch {
+func movedTo(dir string, path string, to string) bool needs fs.Files | fs.Writes {
+	tree.Move(dir, path, to) catch {
 	case _:
 		return false
 	}
@@ -150,7 +159,7 @@ func movedTo(path string, to string) bool needs fs.Writes {
 
 // Unfinished is the places whose checkouts an ended run had retired and not
 // removed.
-func Unfinished(dir string) []string needs fs.Files | staging.Ground {
+func Unfinished(dir string) []string needs fs.Files | staging.Ground | fs.Entries {
 	let mut out = []string{}
 	for room in staging.Rooms(dir) {
 		let entries = fs.Files.ReadDir(room) catch {
@@ -168,7 +177,7 @@ func Unfinished(dir string) []string needs fs.Files | staging.Ground {
 }
 
 // Sweep removes what was retired.
-func Sweep(dir string) needs fs.Files | fs.Writes | staging.Ground | Scheduler {
+func Sweep(dir string) needs fs.Files | fs.Writes | fs.Entries | staging.Ground | Scheduler {
 	if !staging.Pending(dir) { return }
 	let turn = staging.Take(dir)
 	scope.OnExit() { staging.Give(turn) }
@@ -179,30 +188,22 @@ func Sweep(dir string) needs fs.Files | fs.Writes | staging.Ground | Scheduler {
 // the empty ones an earlier clean left where okra keeps registry packages:
 // REGISTRY/NAME or npm/@SCOPE/NAME. A folder that holds a file stays.
 func Fold(dir string, old []repo.Entry) needs fs.Files | fs.Writes {
-	for registry in []repo.Registry{repo.Npm, repo.Pypi, repo.Crates} { foldEmpty(filepath.Join([]string{dir, repo.RegistryName(registry)}), 3) }
+	for registry in []repo.Registry{repo.Npm, repo.Pypi, repo.Crates} { foldEmpty(dir, filepath.Join([]string{dir, repo.RegistryName(registry)}), 3) }
 	for e in old {
 		let mut path = filepath.Dir(filepath.Clean(e.Path))
-		for below(dir, path) && isFolder(path) {
-			fs.Writes.Remove(path) catch {
-			case _:
-				break
-			}
-			path = filepath.Dir(path)
-		}
+		for below(dir, path) && tree.Empty(dir, path) { path = filepath.Dir(path) }
 	}
 }
 
 // foldEmpty removes path and the folders up to levels deep in it that are empty.
-func foldEmpty(path string, levels int) needs fs.Files | fs.Writes {
+func foldEmpty(dir string, path string, levels int) needs fs.Files | fs.Writes {
 	if levels == 0 || !isFolder(path) { return }
 	let entries = fs.Files.ReadDir(path) catch {
 	case _:
 		return
 	}
-	for entry in entries { foldEmpty(filepath.Join([]string{path, entry}), levels-1) }
-	fs.Writes.Remove(path) catch {
-	case _:
-	}
+	for entry in entries { foldEmpty(dir, filepath.Join([]string{path, entry}), levels-1) }
+	let _ = tree.Empty(dir, path)
 }
 
 func isFolder(path string) bool needs fs.Files {
@@ -215,7 +216,7 @@ func isFolder(path string) bool needs fs.Files {
 
 // Strays is what dir holds that is not okra's: what only looks staged, and,
 // when nothing should be left, everything beside the index that holds a file.
-func Strays(dir string, emptied bool) []string needs fs.Files | staging.Ground {
+func Strays(dir string, emptied bool) []string needs fs.Files | staging.Ground | fs.Entries {
 	let mut out = staging.Foreign(dir)
 	if !emptied { return out }
 	let entries = fs.Files.ReadDir(dir) catch {

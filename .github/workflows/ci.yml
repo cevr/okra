@@ -111,6 +111,9 @@ jobs:
           done
           for entry in $(ls ergo/cmd); do "$ERGO" check "ergo/cmd/$entry" > /dev/null; done
 
+      - name: Only package tree removes or renames
+        run: bun parity/removals.ts
+
       - name: Launcher
         run: bun parity/launcher.ts --mutants
 

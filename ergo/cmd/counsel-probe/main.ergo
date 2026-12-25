@@ -46,7 +46,7 @@ func main() needs Ambient | Console {
 	let runner = exec.NewHost().InheritEnv(process.Environ())
 	let disk = fs.NewHost()
 	let deadline = ReadyDeadline{Inner: NewLiveScheduler(), Runner: runner, Files: disk, Dir: dir, Seen: sync.NewRef(false)}
-	let result = with context { exec.Runner: runner, fs.Writes: disk, Scheduler: deadline, time.Clock: time.NewHost() } {
+	let result = with context { exec.Runner: runner, fs.Files: disk, fs.Writes: disk, Scheduler: deadline, time.Clock: time.NewHost() } {
 		cli.ExecuteAgent(counsel.Invocation{Cmd: dir + "/agent", Args: []string{}, Cwd: dir, Model: "fixture"}, dir+"/events", dir+"/errors", 1ms)
 	} catch {
 	case counsel.Failed as e:

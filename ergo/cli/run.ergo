@@ -108,7 +108,7 @@ func parse(r flag.Root[Request], args []string) Request fails flag.Version | fla
 	if isScheduleCreate(args) { return try flag.ParseCommand("okra", r.Usage, []flag.Command[Request]{scheduleCreate()}, args) }
 	try flag.ParseRoot(r, args)
 }
-func Run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | staging.Ground | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
+func Run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | fs.Entries | staging.Ground | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
 	run(args, topics, kit, images) catch {
 	case schedule.Failed as e:
 		// The reference adds a recovery hint to two codes.
@@ -149,7 +149,7 @@ func Run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Se
 		return os.Exit{Code: 1, Message: "[NOT_FOUND] Unknown topic '" + e.Name + "'. Available topics: " + strings.Join(e.Known, ", ")}
 	}
 }
-func run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit | keys.InvalidInput | keys.NotFound | keys.StoreFailed | keys.InvalidEnvProvider | how.NotFound | RepoError | skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | image.Failed | counsel.Failed | schedule.Failed | BadFileFlag needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | staging.Ground | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
+func run(args []string, topics []how.Topic, kit SkillsSetup, images imagehttp.Setup) fails os.Exit | keys.InvalidInput | keys.NotFound | keys.StoreFailed | keys.InvalidEnvProvider | how.NotFound | RepoError | skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | image.Failed | counsel.Failed | schedule.Failed | BadFileFlag needs keys.Store | repo.Repos | skills.Locks | schedule.Tasks | os.Process | io.Stdin | io.Stdout | io.Stderr | fs.Files | fs.Writes | fs.Entries | staging.Ground | exec.Runner | http.Network | time.Clock | tz.Zones | term.Terminal | Random | Scheduler | Ambient {
 	let r = root()
 	let line = asked(r, args) catch {
 	case argv.Refused as e:

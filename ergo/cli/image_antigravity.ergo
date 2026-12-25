@@ -30,7 +30,7 @@ func makeImageDir(dir string) fails image.Failed needs fs.Writes {
 
 // RunAntigravity is okra image --antigravity: one agy turn whose only act
 // is generate_image (imageagy), its JPEG copied to the asked path.
-func RunAntigravity(c image.Command, prompt string) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | exec.Runner {
+func RunAntigravity(c image.Command, prompt string) fails image.Failed needs fs.Files | fs.Writes | fs.Entries | os.Process | io.Stdout | io.Stderr | exec.Runner {
 	let route = try image.ResolveAntigravity(c)
 	let home = match os.Process.Getenv("HOME") {
 	case Some[string] as h:
@@ -166,7 +166,7 @@ func gone(m fstest.Memory, path string) bool {
 	false
 }
 
-func attemptAgy(c image.Command) string needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | exec.Runner {
+func attemptAgy(c image.Command) string needs fs.Files | fs.Writes | fs.Entries | os.Process | io.Stdout | io.Stderr | exec.Runner {
 	RunAntigravity(c, agyPrompt) catch {
 	case image.Failed as f:
 		return f.Code + " " + f.Message
@@ -177,7 +177,7 @@ func attemptAgy(c image.Command) string needs fs.Files | fs.Writes | os.Process 
 func driveAgy(c image.Command, results Map[string, exec.Result], m fstest.Memory) ran {
 	let out = io.NewRecorder()
 	let errs = io.NewRecorder()
-	let result = with context { fs.Files: m, fs.Writes: m, os.Process: agyProcess{Home: agyHome}, io.Stdout: out, io.Stderr: errs, exec.Runner: exec.Script{Results: results} } { attemptAgy(c) }
+	let result = with context { fs.Files: m, fs.Writes: m, fs.Entries: m, os.Process: agyProcess{Home: agyHome}, io.Stdout: out, io.Stderr: errs, exec.Runner: exec.Script{Results: results} } { attemptAgy(c) }
 	ran{Result: result, Stdout: out.Text(), Stderr: errs.Text()}
 }
 

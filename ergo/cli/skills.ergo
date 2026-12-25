@@ -25,9 +25,10 @@ type SkillsCommand = ListSkills{} | SearchSkills{Query string} | AddSkills{Sourc
 type SkillsSetup { Dir string, Home string, Hub github.Hub, Search []skillsh.Rewrite }
 
 // RunSkills runs one skills command.
-func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | os.Exit needs skills.Locks | fs.Files | fs.Writes | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal | Ambient {
+func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | os.Exit needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal | Ambient {
 	match c {
 	case ListSkills:
+		nameForeign(setup)
 		settleIfFree(setup)
 		try listSkills(setup)
 	case SearchSkills as s:
@@ -37,7 +38,7 @@ func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.
 		try addSkills(setup, a.Sources)
 	case RemoveSkills as r:
 		nameForeign(setup)
-		try inTurn(setup, func() fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | staging.Ground | io.Stdout | io.Stderr | os.Process { try removeSkills(setup, r.Names) })
+		try inTurn(setup, func() fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr | os.Process { try removeSkills(setup, r.Names) })
 	case UpdateSkills as u:
 		if u.DryRun {
 			if staging.Pending(setup.Dir) { io.Stderr.Eprintln("An interrupted run left work in " + setup.Dir + "; the next add, update, remove or list finishes it.") }
@@ -45,7 +46,7 @@ func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.
 			return
 		}
 		nameForeign(setup)
-		try inTurn(setup, func() fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr { try updateSkills(setup, u) })
+		try inTurn(setup, func() fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr { try updateSkills(setup, u) })
 	}
 }
 
@@ -171,7 +172,7 @@ func localCandidates(setup SkillsSetup, input string) []localCandidate fails ski
 
 // ---- remove
 
-func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | staging.Ground | io.Stdout | io.Stderr {
+func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr {
 	let gone = try skills.Clear(setup.Dir, name)
 	if !skills.Was(gone) { io.Stderr.Eprintln("  Directory already removed, cleaning lock entry") }
 	try saveOrUndo(setup, skills.Forget(try lockOrFail(), gone))
@@ -179,7 +180,7 @@ func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.D
 	io.Stdout.Println("  Removed: " + name)
 }
 
-func removeOne(setup SkillsSetup, input string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | staging.Ground | io.Stdout | io.Stderr | os.Process {
+func removeOne(setup SkillsSetup, input string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr | os.Process {
 	match skills.ParseSource(input) {
 	case skills.LocalPath as l:
 		let names = try localCandidates(setup, l.Path)
@@ -203,7 +204,7 @@ func contains(xs []string, x string) bool {
 	false
 }
 
-func removeSkills(setup SkillsSetup, names []string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | staging.Ground | io.Stdout | io.Stderr | os.Process {
+func removeSkills(setup SkillsSetup, names []string) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stdout | io.Stderr | os.Process {
 	for n in names {
 		if len(names) > 1 { io.Stdout.Println("\n— " + n + " —") }
 		try removeOne(setup, n)
@@ -298,7 +299,7 @@ func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched 
 	incoming{Files: files, Moved: None}
 }
 
-func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | staging.Ground | http.Network | exec.Runner | Scheduler {
+func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
 	brought(setup, named, dryRun, force) catch {
 	case notFetched as n:
 		skills.NotUpdated{Reason: n.Reason}
@@ -307,7 +308,7 @@ func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) s
 	}
 }
 
-func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome fails notFetched | skills.DiskRefused needs fs.Files | fs.Writes | staging.Ground | http.Network | exec.Runner | Scheduler {
+func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome fails notFetched | skills.DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
 	let found = try skills.Look(setup.Dir, named.Name)
 	match named.Entry.Hash {
 	case Some[string] as h:
@@ -333,7 +334,7 @@ func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) ski
 
 func printJSON(r skills.Report) needs io.Stdout { io.Stdout.Println(skills.ReportJSON(r)) }
 
-func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
+func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
 	let lock = try lockOrFail()
 	let entries = skills.Entries(lock)
 	if len(entries) == 0 {
@@ -345,7 +346,7 @@ func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed | skill
 		return
 	}
 	io.Stderr.Eprintln("Checking \(len(entries)) skill(s)...\n")
-	let results = tasks.Transform(entries, 5, func(n skills.Named) skills.Result needs fs.Files | os.Process | fs.Writes | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
+	let results = tasks.Transform(entries, 5, func(n skills.Named) skills.Result needs fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
 		let outcome = updateOne(setup, n, c.DryRun, c.Force)
 		io.Stderr.Eprintln(skills.ProgressLine(n.Name, skills.Status(outcome, c.DryRun)))
 		skills.Result{Name: n.Name, Entry: n.Entry, Outcome: outcome}

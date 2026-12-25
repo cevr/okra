@@ -1,4 +1,5 @@
 import exec
+import filepath
 import flag
 import fs
 import http
@@ -7,12 +8,13 @@ import json
 import okraport/counsel
 import okraport/imagehttp
 import okraport/jsonl
+import okraport/tree
+import okraport/workdir
 import os
 import scope
 import strings
 import time
 import timeout
-import okraport/workdir
 
 let counselPromptArg = flag.OptionalArg("prompt", "Inline prompt to send to the opposite agent")
 let counselFileFlag = flag.String("file", "", "Read the prompt from a file").WithAlias("f").Repeated()
@@ -195,7 +197,7 @@ func millis(t time.Time) int { int(time.UnixSeconds(t))*1000 + int(time.Nanoseco
 // the agent outside the timeout: its catch can end it and record the real
 // post-termination status. limit is explicit so an offline lifecycle driver
 // can replace Scheduler without adding a shipped environment override.
-func ExecuteAgent(inv counsel.Invocation, events string, errors string, limit duration) Executed fails counsel.Failed needs exec.Runner | fs.Writes | time.Clock | Scheduler {
+func ExecuteAgent(inv counsel.Invocation, events string, errors string, limit duration) Executed fails counsel.Failed needs exec.Runner | fs.Writes | time.Clock | Scheduler | fs.Files {
 	let started = millis(time.Clock.Now())
 	let command = exec.WithDir(exec.New(inv.Cmd, inv.Args), inv.Cwd).WithGrace(15s)
 	let display = counsel.Display(concat([]string{inv.Cmd}, inv.Args))
@@ -205,11 +207,12 @@ func ExecuteAgent(inv counsel.Invocation, events string, errors string, limit du
 	// or truncating a previous fallback attempt when the next spawn fails.
 	let eventSink = events + ".starting"
 	let errorSink = errors + ".starting"
+	let dir = filepath.Dir(events)
 	scope.OnExit() {
-		fs.Writes.Remove(eventSink) catch {
+		tree.File(dir, eventSink) catch {
 		case _:
 		}
-		fs.Writes.Remove(errorSink) catch {
+		tree.File(dir, errorSink) catch {
 		case _:
 		}
 	}
@@ -221,10 +224,10 @@ func ExecuteAgent(inv counsel.Invocation, events string, errors string, limit du
 	case exec.Failed:
 		return fail("SPAWN_FAILED", "Unknown: ChildProcess.spawn ("+display+")")
 	}
-	fs.Writes.Rename(eventSink, events) catch {
+	tree.Over(dir, eventSink, events) catch {
 	case _:
 	}
-	fs.Writes.Rename(errorSink, errors) catch {
+	tree.Over(dir, errorSink, errors) catch {
 	case _:
 	}
 	let status = running.WaitFor(limit) catch {

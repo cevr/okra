@@ -91,7 +91,7 @@ func warnSize(size string, data string) needs io.Stderr {
 		}
 	}
 }
-func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs fs.Files | fs.Writes | os.Process | io.Stdout | io.Stderr | http.Network | keys.Store | time.Clock | Scheduler | exec.Runner {
+func RunImage(c image.Command, setup imagehttp.Setup) fails image.Failed needs fs.Files | fs.Writes | fs.Entries | os.Process | io.Stdout | io.Stderr | http.Network | keys.Store | time.Clock | Scheduler | exec.Runner {
 	let prompt = match c.Prompt {
 	case Some[string] as p:
 		p.Value

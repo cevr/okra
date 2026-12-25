@@ -1,11 +1,25 @@
 import fs
+import hex
+import okraport/tree
 import os
+import rand
+import strconv
 import sync
 
 // Host is the Ground of the machine okra runs on.
-type Host { host fs.Host } implements Ground
+type Host { host fs.Host, token func() string } implements Ground
 
-func NewHost() Host needs Ambient { Host{host: fs.NewHost()} }
+func NewHost() Host needs Ambient { Host{host: fs.NewHost(), token: drawing(rand.NewSecureHost())} }
+
+func drawing(from rand.SecureHost) func() string { func() string { hex.Encode(from.Bytes(16)) } }
+
+func Token(h Host) string { h.token() }
+
+func Harden(h Host, path string) {
+	h.host.SyncFile(path) catch {
+	case _:
+	}
+}
 
 func Link(h Host, path string) Option[string] {
 	let there = fs.IsLink(h.host, path) catch {
@@ -39,9 +53,17 @@ func Lock(h Host, dir string) Taking {
 func Unlock(h Host, l fs.FileLock) { fs.UnlockFile(h.host, l) }
 
 // Ties is a Ground for a disk in memory, which has no links and one process.
-type Ties { made sync.Ref[Map[string, string]] } implements Ground
+type Ties { made sync.Ref[Map[string, string]], drawn sync.Ref[int] } implements Ground
 
-func NewTies() Ties { Ties{made: sync.NewRef[Map[string, string]](Map[string, string]{})} }
+func NewTies() Ties { Ties{made: sync.NewRef[Map[string, string]](Map[string, string]{}), drawn: sync.NewRef[int](0)} }
+
+func Token(t Ties) string {
+	t.drawn.Update(func(n int) int { n + 1 })
+	let digits = strconv.Itoa(t.drawn.Get())
+	"00000000000000000000000000000000"[len(digits):] + digits
+}
+
+func Harden(_ Ties, _ string) {}
 
 func Link(t Ties, path string) Option[string] { t.made.Get().Get(path) }
 
@@ -59,10 +81,12 @@ func Unlock(_ Ties, _ fs.FileLock) {}
 // sorting is what Clear did in the case's own folder of the host.
 type sorting {
 	Saw() string,
-	// OnlyMarkedGoes: rooms of okra's own area go with it, and everything that
+	// OnlyRecordedGoes: rooms of okra's own area go with it, and everything that
 	// only looks like one stays: a folder of the area's name with no mark, one
-	// whose mark says something else, a link out, and a stray file in the area.
-	law OnlyMarkedGoes() { sorting.Saw() == "" },
+	// whose mark says something else, a link out, and in an area of okra's own a
+	// file, a folder and a link that the manifest does not name, a link in the
+	// place of a room it does name, and a manifest that okra did not write.
+	law OnlyRecordedGoes() { sorting.Saw() == "" },
 }
 
 type sorted { saw string } implements sorting
@@ -72,7 +96,8 @@ func Saw(s sorted) string { s.saw }
 let inTestFolder = context needs os.TestAmbient { sorting: sortedOn(fs.NewTestHost()) }
 
 func sortedOn(host fs.Host) sorted {
-	let saw = with context { fs.Files: host, fs.Writes: host, Ground: Host{host: host} } {
+	let numbers = NewTies()
+	let saw = with context { fs.Files: host, fs.Writes: host, fs.Entries: host, Ground: Host{host: host, token: func() string { numbers.Token() }} } {
 		lookAlikes(host) catch {
 		case fs.NotFound as e:
 			"not found " + e.Path
@@ -85,7 +110,7 @@ func sortedOn(host fs.Host) sorted {
 	sorted{saw: saw}
 }
 
-func lookAlikes(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | Ground {
+func lookAlikes(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes | fs.Entries | Ground {
 	let kept = []string{"d/.okra-staging/1-1/x", "d/.okra-staging-2/1-1/x", "d/.okra-1/new/x", "d/.clean-1/0/x", "out/1-1/x"}
 	for file in kept {
 		try fs.Writes.MkdirAll(file[:len(file)-2])
@@ -95,7 +120,7 @@ func lookAlikes(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed n
 	try fs.Symlink(host, "../out", "d/.okra-staging-3")
 	let room = try Room("d", "7")
 	try fs.Writes.WriteFile(room+"/x", "x")
-	if room != "d/.okra-staging-4/7-1" { return "made " + room }
+	if room != "d/.okra-staging-4/7-00000000000000000000000000000001" { return "made " + room }
 	if len(Rooms("d")) != 1 { return "rooms" }
 	Clear("d")
 	if isThere("d/.okra-staging-4") || isThere("d/.okra-staging-4.mark") { return "left its own" }
@@ -107,5 +132,42 @@ func lookAlikes(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed n
 	Clear("d")
 	if isThere(again) || !isThere("d/.okra-staging-4/mine") { return "a stray file in the area" }
 	if len(Foreign("d")) != 7 { return "a stray file is not named" }
+	if Pending("d") { return "a stray file is taken for work" }
+	let dated = "d/.okra-staging-4/2024-01-05"
+	let like = "d/.okra-staging-4/1-abcdefabcdefabcdefabcdefabcdefab"
+	for folder in []string{dated, like} {
+		try fs.Writes.MkdirAll(folder)
+		try fs.Writes.WriteFile(folder+"/note", "x")
+	}
+	try fs.Writes.WriteFile("d/.okra-staging-4/7", "x")
+	try fs.Writes.WriteFile("out/note", "x")
+	try fs.Symlink(host, "../../out", "d/.okra-staging-4/123")
+	let swapped = try Room("d", "7")
+	let whole = try Room("d", "7")
+	try fs.Writes.WriteFile(whole+"/note", "x")
+	try fs.Symlink(host, "../../../out", whole+"/link")
+	if !tree.Empty("d", swapped) { return "kept an empty room" }
+	try fs.Symlink(host, "../../out", swapped)
+	if len(Rooms("d")) != 1 { return "a link is a room" }
+	Close("d", swapped)
+	Close("d", dated)
+	Clear("d")
+	if isThere(whole) { return "left a room" }
+	for path in []string{dated + "/note", like + "/note", "d/.okra-staging-4/7", "d/.okra-staging-4/123", swapped, "out/note", "out/1-1/x"} { if !isThere(path) { return "removed " + path } }
+	if len(Foreign("d")) != 12 { return "named \(len(Foreign("d"))) in the area" }
+	try fs.Writes.WriteFile("out/manifest", heading+"\n2024-01-05\n1-abcdefabcdefabcdefabcdefabcdefab\n")
+	try fs.Symlink(host, "../../out/manifest", "d/.okra-staging-4/manifest")
+	let next = try Room("d", "7")
+	Clear("d")
+	if next != "d/.okra-staging-5/7-00000000000000000000000000000005" || isThere(next) || isThere("d/.okra-staging-5.mark") { return "a manifest that is a link: " + next }
+	for path in []string{like + "/note", "out/manifest", "d/.okra-staging-4/manifest"} { if !isThere(path) { return "removed " + path } }
+	if len(Foreign("d")) != 13 { return "a manifest that is a link is not named" }
+	let first = try Room("d", "7")
+	try fs.Writes.Chmod("d/.okra-staging-5/manifest", fs.Mode{Owner: fs.ReadOnly, Group: fs.NoAccess, Other: fs.NoAccess})
+	let unnamed = Room("d", "7") catch {
+	case _:
+		""
+	}
+	if unnamed != "" || len(names("d/.okra-staging-5")) != 2 || !isThere(first) { return "a room the manifest does not name" }
 	""
 }

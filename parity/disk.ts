@@ -135,11 +135,17 @@ const whole = (at: string, note: (left: Snapshot) => boolean): Case["declared"] 
 // order the folder lists its entries; the port goes on and frees the rest. What
 // is left of a cleaned checkout is moved out of its place, so it can be fetched
 // again.
+// The room it is moved into has a random name, which okra's manifest must hold.
+const ownRoom = (left: Snapshot, path: string) =>
+  path.replace(/(?<=\/\.okra-staging\/)0-[0-9a-f]{32}(?=\/)/, (room) =>
+    (left[".cache/repo/.okra-staging/manifest"] ?? "").split("\n").includes(room) ? "ROOM" : room,
+  );
 const freed = (kept: readonly string[], index: number): Case["declared"] => ({
   why: "clean frees all that the host lets go",
   holds: (left) =>
     Object.keys(left)
       .filter((k) => /\/(a|b|c)$/.test(k))
+      .map((k) => ownRoom(left, k))
       .sort()
       .join() === [...kept].sort().join() &&
     (JSON.parse(left[".cache/repo/metadata.json"] ?? "{}") as { repos: unknown[] }).repos.length ===
@@ -371,7 +377,7 @@ const cases: Case[] = [
       mode(join(cache, "o/old/sub"), 0o555);
       return ["repo", "clean", "--days", "30"];
     },
-    declared: freed([...others, ".cache/repo/.okra-staging/0-1/0-o%2Fold/sub/b"], 1),
+    declared: freed([...others, ".cache/repo/.okra-staging/ROOM/0-o%2Fold/sub/b"], 1),
   },
   {
     name: "clean, a folder in a tree is closed",
@@ -380,7 +386,7 @@ const cases: Case[] = [
       mode(join(cache, "o/old/sub"), 0);
       return ["repo", "clean", "--days", "30"];
     },
-    declared: freed([...others, ".cache/repo/.okra-staging/0-1/0-o%2Fold/sub/b"], 1),
+    declared: freed([...others, ".cache/repo/.okra-staging/ROOM/0-o%2Fold/sub/b"], 1),
   },
   {
     name: "clean, the index is read-only",
@@ -402,7 +408,7 @@ const cases: Case[] = [
       mode(join(cache, "o/old/sub"), 0o555);
       return ["repo", "clean", "--all", "--yes"];
     },
-    declared: freed([".cache/repo/.okra-staging/0-1/1-o%2Fold/sub/b"], 0),
+    declared: freed([".cache/repo/.okra-staging/ROOM/1-o%2Fold/sub/b"], 0),
   },
   {
     name: "repo remove, a folder in the tree is read-only",

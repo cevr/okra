@@ -37,6 +37,7 @@ row 'EXIT: ' bun parity/until.ts --seed=42
 row 'EXIT: ' bun parity/help.ts "--reference=$reference"
 row 'cases the same' bun parity/disk.ts "--reference=$reference"
 row 'INTERRUPTED EXIT' bun parity/interrupted.ts
+row 'REMOVALS EXIT' bun parity/removals.ts
 for suite in mcp skills-web counsel-stream schedule-stream launcher; do row . bun parity/$suite.ts; done
 echo
 # ergo takes packages, not a module root, so each line is one command over them.

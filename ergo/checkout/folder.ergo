@@ -11,10 +11,10 @@ import scope
 
 // Folder is the cache folder: git clones and unpacked registry tarballs,
 // reached through the host where New ran.
-type Folder { dir string, transport registryhttp.Transport, host Context[fs.Files | fs.Writes | exec.Runner | http.Network | staging.Ground | Scheduler] } implements repo.Checkouts
+type Folder { dir string, transport registryhttp.Transport, host Context[fs.Files | fs.Writes | fs.Entries | exec.Runner | http.Network | staging.Ground | Scheduler] } implements repo.Checkouts
 
-func New(dir string, transport registryhttp.Transport) Folder needs fs.Files | fs.Writes | exec.Runner | http.Network | staging.Ground | Scheduler {
-	Folder{dir: dir, transport: transport, host: scope.InForce[fs.Files | fs.Writes | exec.Runner | http.Network | staging.Ground | Scheduler]()}
+func New(dir string, transport registryhttp.Transport) Folder needs fs.Files | fs.Writes | fs.Entries | exec.Runner | http.Network | staging.Ground | Scheduler {
+	Folder{dir: dir, transport: transport, host: scope.InForce[fs.Files | fs.Writes | fs.Entries | exec.Runner | http.Network | staging.Ground | Scheduler]()}
 }
 
 func Open(f Folder)                         { with f.host { cachefile.Ensure(f.dir) } }
@@ -26,15 +26,19 @@ func Measure(f Folder, path string) int     { with f.host { cachefile.Size(path)
 func Download(f Folder, spec repo.Spec, path string) fails repo.FetchFailed {
 	with f.host {
 		cachefile.Ensure(filepath.Dir(path))
-		registryhttp.Fetch(f.transport, spec, path) catch {
+		registryhttp.Fetch(f.transport, spec, f.dir, path) catch {
 		case registryhttp.Failed as e:
 			return repo.FetchFailed{Code: e.Code, Message: e.Message}
 		}
 	}
 }
 
+// Refresh resets a clone to its remote, which loses what was changed in it, so
+// a clone that is a link, or is reached through one, is somebody's own and stays
+// as it is.
 func Refresh(f Folder, path string) fails repo.RefreshRefused {
 	with f.host {
+		if !cachefile.Own(f.dir, path) { return repo.RefreshRefused }
 		gitexec.Update(path) catch {
 		case gitexec.Failed:
 			return repo.RefreshRefused
@@ -47,7 +51,7 @@ func Drop(f Folder, e repo.Entry) {
 	with f.host {
 		match cachefile.Inside(f.dir, e.Spec, e.Path) {
 		case Some[string] as path:
-			cachefile.Remove(path.Value) catch {
+			cachefile.Remove(f.dir, path.Value) catch {
 			case cachefile.RemoveFailed:
 			}
 		case None:

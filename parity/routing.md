@@ -69,10 +69,13 @@ packed tarball and runs it.
 - Clean deletes only checkouts the index names, inside the cache folder. The
   reference's `--all` deletes the whole folder, and its `--days` whatever path an
   entry has, even outside the cache or the cache itself. What the port leaves it
-  names: `Left alone: PATH (okra's index does not name it)`. So a checkout that
+  names: `Left alone: PATH (not okra's to remove)`. So a checkout that
   a killed fetch left with no entry is named by `clean --all`, not deleted.
   Empty package folders under `npm`, `pypi` and `crates` are removed by `--all`,
   whoever made them; an empty GitHub owner folder stays, unnamed.
+- A checkout that is a link, or that a link leads to, is somebody's own. `repo
+  clean` leaves what is behind the link, and `repo fetch` says that the refresh
+  failed and changes nothing; the reference resets it, which loses edits.
 - A read-only index is replaced by both; the port keeps its mode.
 - `sizeBytes` that is not an integer, a lastAccessedAt that is not ISO text,
   npm versions or dist-tags named like Object.prototype members, and a NaN date
@@ -91,10 +94,24 @@ packed tarball and runs it.
   cache, and only while there is some. okra knows it as its own by a link beside
   it, `.okra-staging.mark`, whose text says so; the link is made first and
   removed last, each in one host call, so the folder never stands without it.
-  Inside, okra removes only the rooms it numbers. Anything else named `.okra-*`
+  Inside, a file `manifest` names each room before the room is made, by a name
+  that ends in 128 random bits, so no folder of anybody's has it by accident.
+  okra removes a real folder that the manifest names and the manifest itself; a
+  link, a file, a folder it does not name, or a manifest that is a link stays and
+  is named in a warning, by `okra skills` too. Whoever writes a line for a folder
+  of the owner's into the manifest could make okra remove that folder, but who
+  can write there can also remove the owner's files beside it without okra.
+  Anything else named `.okra-*`
   or `.clean-*` is not okra's: it stays, is named in a warning, and okra takes
   the next free name (`.okra-staging-2`). Guards: the law in `ergo/staging`,
   `parity/interrupted.ts`.
+- One package, `ergo/tree`, removes and renames for the whole port, and never
+  past a link: a link goes and what it points at stays, a tree is removed only by
+  way of real folders below okra's own root, and only on the root's disk. The
+  reference's recursive remove follows a link on the way to its path. The looks
+  and the removal are separate host calls, so a program of the owner's that swaps
+  a folder for a link between them is not caught. Guards: the law in `ergo/tree`,
+  `parity/removals.ts` (no other code calls a remove), `parity/interrupted.ts`.
 - Keys, tasks and settings are written to a temporary file beside the old one and
   renamed over it (std `fs.Writes`), the skills lock and the repo index to one in
   staging; the reference writes in place. So a
@@ -132,9 +149,13 @@ packed tarball and runs it.
   a skill that had moved in and is not in the lock is noted there from the note
   (`Noted in the lock: NAME ...`), one that had moved out for an update that did
   not move in is put back, a removal that had begun is finished, the rest is
-  deleted. The rule covers okra's own work only: a skill folder that nobody's
-  note names stays unmanaged, as in the reference, whose killed `add` leaves
-  such folders and partial skills. Guard: `parity/interrupted.ts`.
+  deleted. Guard: `parity/interrupted.ts`.
+- A skill folder that is in no lock and holds nothing but files of the skill
+  being added, or beginnings of them, is what a killed `add` of the reference or
+  of okra up to 0.15.0 left. `skills add` of that skill installs it and notes it
+  in the lock; the reference calls it installed. A folder with any other file,
+  line or link in it stays as it is, installed and in no lock. Other commands do
+  not know the source, so they leave such a folder alone.
 - When the lock file cannot be written, the install or removal is taken back, so
   the folder and the lock agree; the reference leaves them apart.
 - One okra at a time changes the skills folder (a kernel lock on the folder,
@@ -198,7 +219,8 @@ argv and folder, and each launchctl call compare byte for byte, except:
   TZ names a zone only by a name of the carried tzdata (Go 2026c's 598
   names), never by any file of the host's zoneinfo; the data of that name
   is then read host first, as above. The port reads TZ as Bun's ICU does
-  (measured on Bun 1.4.4, ICU 78.3; `scripts/zone-names.ts`): one leading
+  (measured on Bun 1.4.4 with ICU 78.1 on macOS and 78.3 on Linux, the same
+  table from both; `scripts/zone-names.ts`): one leading
   `:` and then one `posix/` or `right/` are dropped
   (`:posix/America/New_York` is New York); a name may be in any case
   (`america/new_york`); and ICU's 27 aliases that the carried data lacks

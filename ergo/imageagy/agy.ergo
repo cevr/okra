@@ -4,6 +4,7 @@ import fs
 import json
 import okraport/image
 import okraport/jsview
+import okraport/tree
 import strconv
 import strings
 
@@ -184,25 +185,6 @@ func newest(dir string) Option[string] needs fs.Files {
 	best
 }
 
-// removeTree removes path and what is under it. Remove takes a file, a
-// link (never what it points at) or an empty folder; only a folder that
-// is not empty is read and emptied first.
-func removeTree(path string) needs fs.Files | fs.Writes {
-	fs.Writes.Remove(path) catch {
-	case fs.NotFound:
-		return
-	case _:
-		let names = fs.Files.ReadDir(path) catch {
-		case _:
-			return
-		}
-		for name in names { removeTree(path + "/" + name) }
-		fs.Writes.Remove(path) catch {
-		case _:
-		}
-	}
-}
-
 // Subagents are the conversations the turn started: the image-generator
 // subagent's id is the name of a file under its parent's
 // .system_generated/subagents (live run, 2026-12-09).
@@ -223,7 +205,7 @@ func Subagents(home string, id string) []string needs fs.Files {
 // Forget deletes the conversation okra started and the subagent
 // conversations it started: agy's saved conversations and their brain
 // folders. Nothing else is touched.
-func Forget(r Request, id string) needs exec.Runner | fs.Files | fs.Writes {
+func Forget(r Request, id string) needs exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	if !conversationID(id) || r.Home == "" { return }
 	let mut ids = Subagents(r.Home, id)
 	ids = ids.Append(id)
@@ -232,7 +214,10 @@ func Forget(r Request, id string) needs exec.Runner | fs.Files | fs.Writes {
 		case _:
 			exec.Result{Status: 1, Stdout: "", Stderr: ""}
 		}
-		removeTree(Brain(r.Home, each))
+		let brain = Brain(r.Home, each)
+		tree.Remove(filepath.Dir(brain), brain) catch {
+		case tree.Kept:
+		}
 	}
 }
 
@@ -259,7 +244,7 @@ func collect(r Request, result exec.Result, a answer) Made fails image.Failed ne
 
 // Generate runs the turn, reads the image it saved and forgets the
 // conversation, whether the turn made an image or not.
-func Generate(r Request) Made fails image.Failed needs exec.Runner | fs.Files | fs.Writes {
+func Generate(r Request) Made fails image.Failed needs exec.Runner | fs.Files | fs.Writes | fs.Entries {
 	if len(r.Refs) > MaxRefs { let _ = try image.Invalid("--antigravity takes at most \(MaxRefs) --ref images (generate_image's limit).") }
 	let result = exec.Runner.Run(exec.WithDir(exec.New(Program, Args(r)), r.Dir)) catch {
 	case exec.NotFound:

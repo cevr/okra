@@ -1,37 +1,108 @@
 import filepath
 import fs
+import fstest
 import os
+import strings
 
-// Kept is a path the host would not remove.
+// The one place okra removes anything, or renames one thing over another.
+// parity/removals.ts fails when other code calls the host's Remove or Rename.
+//
+// Every function takes the root okra works in, which may itself be a link of
+// the owner's, and a path below it. Each folder on the way from the root to the
+// path must be a real one: past a link is somebody else's. The path itself is
+// looked at without following it, so a link goes and what it points at stays.
+//
+// The looks and the removal are separate host calls. A program that swaps a
+// folder for a link between the two can still mislead okra, but it runs as the
+// owner in the owner's folder, and could remove the same files itself.
+
+// Kept is a path that was not removed: the host refused, or it is not below
+// the root by real folders of the root's own disk.
 type Kept { Path string }
 
-// Remove removes path and everything below it. A symbolic link is removed
-// and what it points at stays. A path that is not there is no failure. It
-// goes on past what the host keeps, and then names the first such path.
-func Remove(path string) fails Kept needs fs.Files | fs.Writes {
+// steps is the names from root down to path; none when path is not below it.
+func steps(root string, path string) Option[[]string] {
+	let base = filepath.Clean(root)
+	let clean = filepath.Clean(path)
+	let start = if base == "/" { "/" } else { base + "/" }
+	let inside = if base == "." { clean } else if strings.HasPrefix(clean, start) { clean[len(start):] } else { "" }
+	if inside == "" || inside == "." || inside == ".." || strings.HasPrefix(inside, "../") || strings.HasPrefix(inside, "/") { return None }
+	Some[[]string]{Value: strings.Split(inside, "/")}
+}
+
+func isFolder(path string) bool needs fs.Files {
 	let info = fs.Files.Lstat(path) catch {
+	case _:
+		return false
+	}
+	info.Dir
+}
+
+// Reached is whether path is below root with only real folders on the way.
+func Reached(root string, path string) bool needs fs.Files {
+	match steps(root, path) {
+	case None:
+		false
+	case Some[[]string] as s:
+		let mut at = root
+		for i in 0..len(s.Value)-1 {
+			at = filepath.Join([]string{at, s.Value[i]})
+			if !isFolder(at) { return false }
+		}
+		true
+	}
+}
+
+// Remove removes path and everything below it, on root's own disk. A link goes
+// and what it points at stays; another disk mounted in the tree stays. A path
+// that is not there is no failure. It goes on past what is kept, and then names
+// the first such path.
+func Remove(root string, path string) fails Kept needs fs.Files | fs.Writes | fs.Entries {
+	let _ = fs.Files.Lstat(path) catch {
 	case fs.NotFound:
 		return
 	case _:
 		return Kept{Path: path}
 	}
-	let mut kept Option[Kept] = None
-	if info.Dir {
+	if !Reached(root, path) { return Kept{Path: path} }
+	// The dot looks through a root that is a link.
+	let home = fs.Entries.ReadEntry(root + "/.") catch {
+	case _:
+		return Kept{Path: path}
+	}
+	try clear(path, home.ID.Dev())
+}
+
+func clear(path string, disk uint64) fails Kept needs fs.Files | fs.Writes | fs.Entries {
+	let seen = fs.Entries.ReadEntry(path) catch {
+	case fs.NotFound:
+		return
+	case _:
+		return Kept{Path: path}
+	}
+	if seen.ID.Dev() != disk { return Kept{Path: path} }
+	if seen.Kind == fs.DirEntry {
 		let entries = fs.Files.ReadDir(path) catch {
 		case _:
 			[]string{}
 		}
+		let again = fs.Entries.ReadEntry(path) catch {
+		case _:
+			return Kept{Path: path}
+		}
+		if again.Kind != fs.DirEntry || again.ID != seen.ID { return Kept{Path: path} }
+		let mut kept Option[Kept] = None
 		for entry in entries {
-			Remove(filepath.Join([]string{path, entry})) catch {
+			clear(filepath.Join([]string{path, entry}), disk) catch {
 			case Kept as k:
 				if kept == None { kept = Some[Kept]{Value: k} }
 			}
 		}
-	}
-	match kept {
-	case Some[Kept] as k:
-		return k.Value
-	case None:
+		match kept {
+		case Some[Kept] as k:
+			return k.Value
+		case None:
+		}
 	}
 	fs.Writes.Remove(path) catch {
 	case fs.NotFound:
@@ -39,6 +110,55 @@ func Remove(path string) fails Kept needs fs.Files | fs.Writes {
 	case _:
 		return Kept{Path: path}
 	}
+}
+
+func apart(path string) fs.Failed { fs.Failed{Path: path, Reason: "not in okra's own folder"} }
+
+// File removes the one file or link at path, never a folder.
+func File(root string, path string) fails fs.NotFound | fs.Denied | fs.Failed needs fs.Files | fs.Writes {
+	let info = try fs.Files.Lstat(path)
+	if info.Dir { return fs.Failed{Path: path, Reason: "is a directory"} }
+	if !Reached(root, path) { return apart(path) }
+	try fs.Writes.Remove(path)
+}
+
+// Empty removes the folder at path if it is a real one with nothing in it, and
+// says whether it went.
+func Empty(root string, path string) bool needs fs.Files | fs.Writes {
+	if !isFolder(path) || !Reached(root, path) { return false }
+	fs.Writes.Remove(path) catch {
+	case _:
+		return false
+	}
+	true
+}
+
+// Move gives what is at from, a link itself and not what it points at, the
+// name to, which nothing may have.
+func Move(root string, from string, to string) fails fs.NotFound | fs.Denied | fs.Failed | fs.CrossDevice needs fs.Files | fs.Writes {
+	let _ = try fs.Files.Lstat(from)
+	if !Reached(root, from) { return apart(from) }
+	if !Reached(root, to) { return apart(to) }
+	if there(to) { return fs.Failed{Path: to, Reason: "file exists"} }
+	try fs.Writes.Rename(from, to)
+}
+
+// Over puts the file from in the place of the file to, if there is one.
+func Over(root string, from string, to string) fails fs.NotFound | fs.Denied | fs.Failed | fs.CrossDevice needs fs.Files | fs.Writes {
+	let info = try fs.Files.Lstat(from)
+	if info.Dir { return fs.Failed{Path: from, Reason: "is a directory"} }
+	if isFolder(to) { return fs.Failed{Path: to, Reason: "is a directory"} }
+	if !Reached(root, from) { return apart(from) }
+	if !Reached(root, to) { return apart(to) }
+	try fs.Writes.Rename(from, to)
+}
+
+func there(path string) bool needs fs.Files {
+	let _ = fs.Files.Lstat(path) catch {
+	case _:
+		return false
+	}
+	true
 }
 
 // Check fails where a folder of the tree may not be read or changed, or where
@@ -67,12 +187,13 @@ func Check(path string) fails Kept needs fs.Files | fs.Writes {
 	for entry in entries { try Check(filepath.Join([]string{path, entry})) }
 }
 
-// removal is what one Remove did in the case's own folder of the host.
+// removal is what the functions here did in the case's own folder of the host.
 type removal {
 	Saw() string,
-	// NeverFollowsALink: a link inside the tree goes and what it points at
-	// stays, and so does a sibling. Removing what is gone is no failure.
-	law NeverFollowsALink() { removal.Saw() == "gone kept kept again" },
+	// NeverPastALink: a link goes and what it points at stays, at the path,
+	// inside the tree and through a root that is a link. Through a link on the
+	// way nothing goes, and nothing does outside the root.
+	law NeverPastALink() { removal.Saw() == "" },
 }
 
 type removed { saw string } implements removal
@@ -82,42 +203,87 @@ func Saw(r removed) string { r.saw }
 let inTestFolder = context needs os.TestAmbient { removal: onHost(fs.NewTestHost()) }
 
 func onHost(host fs.Host) removed {
-	let saw = with context { fs.Files: host, fs.Writes: host } { removedBesideALink(host) }
+	let saw = with context { fs.Files: host, fs.Writes: host, fs.Entries: host } {
+		besideLinks(host) catch {
+		case fs.NotFound as e:
+			"not found " + e.Path
+		case fs.Denied as e:
+			"denied " + e.Path
+		case fs.Failed as e:
+			e.Path + ": " + e.Reason
+		case fs.CrossDevice:
+			"another disk"
+		}
+	}
 	removed{saw: saw}
 }
 
-func removedBesideALink(host fs.Host) string needs fs.Files | fs.Writes {
-	for dir in []string{"outside", "cache/a/b"} {
-		fs.Writes.MkdirAll(dir) catch {
-		case _:
-			return "no folder"
+func besideLinks(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed | fs.CrossDevice needs fs.Files | fs.Writes | fs.Entries {
+	for file in []string{"out/file", "out/sub/file", "cache/a/b/file", "cache/sibling", "cache/new"} {
+		try fs.Writes.MkdirAll(filepath.Dir(file))
+		try fs.Writes.WriteFile(file, "x")
+	}
+	try fs.Writes.MkdirAll("out/empty")
+	try fs.Symlink(host, "../../out", "cache/a/link")
+	try fs.Symlink(host, "../out", "cache/way")
+	try fs.Symlink(host, "cache", "root")
+	let keeps = func(path string) bool needs fs.Files | fs.Writes | fs.Entries {
+		Remove("cache", path) catch {
+		case Kept:
+			return true
 		}
+		false
 	}
-	for file in []string{"outside/file", "cache/a/b/file", "cache/sibling"} {
-		fs.Writes.WriteFile(file, "x") catch {
+	let refuses = func(path string) bool needs fs.Files | fs.Writes {
+		File("cache", path) catch {
 		case _:
-			return "no file"
+			return true
 		}
+		false
 	}
-	fs.Symlink(host, "../../outside", "cache/a/link") catch {
-	case _:
-		return "no link"
-	}
-	Remove("cache/a") catch {
-	case Kept as k:
-		return "kept " + k.Path
-	}
-	let there = func(path string) string needs fs.Files {
-		let _ = fs.Files.Lstat(path) catch {
+	let moves = func(from string, to string) bool needs fs.Files | fs.Writes {
+		Move("cache", from, to) catch {
 		case _:
-			return "gone"
+			return false
 		}
-		"kept"
+		true
 	}
-	let seen = there("cache/a") + " " + there("outside/file") + " " + there("cache/sibling")
-	Remove("cache/a") catch {
+	let lands = func(from string, to string) bool needs fs.Files | fs.Writes {
+		Over("cache", from, to) catch {
+		case _:
+			return false
+		}
+		true
+	}
+	if !keeps("cache/way/sub") || !keeps("cache/../out/sub") || !keeps("out/sub") || !keeps("cache") { return "removed a tree past the root" }
+	if !refuses("cache/way/file") || !refuses("out/file") || !refuses("cache/a") { return "removed a file past the root" }
+	if Empty("cache", "cache/way/empty") || Empty("cache", "out/empty") || Empty("cache", "cache/way") { return "removed a folder past the root" }
+	if moves("cache/way/sub", "cache/sub") || moves("cache/new", "cache/way/new") || moves("cache/new", "cache/sibling") { return "moved past the root" }
+	if lands("cache/new", "cache/way/file") || lands("cache/new", "cache/a") { return "put a file past the root" }
+	for file in []string{"out/file", "out/sub/file", "out/empty", "cache/a/b/file", "cache/sibling", "cache/new"} { if !there(file) { return "lost " + file } }
+	if keeps("cache/a") || keeps("cache/a") || there("cache/a") { return "kept its own tree" }
+	if keeps("cache/way") || there("cache/way") { return "kept its own link" }
+	Remove("root", "root/sibling") catch {
 	case Kept:
-		return seen + " fails"
+		return "kept what is in a root that is a link"
 	}
-	seen + " again"
+	if there("cache/sibling") || !there("out/sub/file") { return "at the end" }
+	""
+}
+
+// AnotherDiskStays: a disk mounted in a tree stays, and so do the folders it is
+// in; the rest of the tree goes.
+test AnotherDiskStays {
+	let disks = fstest.NewVolumes([]string{"cache/a/mounted"})
+	with context { fs.Files: disks, fs.Writes: disks, fs.Entries: disks } {
+		try fs.Writes.WriteFile("cache/a/mounted/file", "x")
+		try fs.Writes.WriteFile("cache/a/own", "x")
+		let mut kept = ""
+		Remove("cache", "cache/a") catch {
+		case Kept as k:
+			kept = k.Path
+		}
+		assert kept == "cache/a/mounted"
+		assert there("cache/a/mounted/file") && !there("cache/a/own")
+	}
 }

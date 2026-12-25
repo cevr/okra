@@ -13,7 +13,7 @@ import time
 // when it ends.
 
 // inTurn runs body in setup's turn.
-func inTurn[R](setup SkillsSetup, body own func() fails skills.Failed | skills.DiskRefused needs R) fails skills.Failed | skills.DiskRefused | os.Exit needs R | skills.Locks | fs.Files | fs.Writes | staging.Ground | Scheduler | time.Clock | io.Stderr | Ambient {
+func inTurn[R](setup SkillsSetup, body own func() fails skills.Failed | skills.DiskRefused needs R) fails skills.Failed | skills.DiskRefused | os.Exit needs R | skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | Scheduler | time.Clock | io.Stderr | Ambient {
 	let turn = match staging.TryTake(setup.Dir) {
 	case Some[staging.Turn] as t:
 		t.Value
@@ -40,14 +40,14 @@ func inTurn[R](setup SkillsSetup, body own func() fails skills.Failed | skills.D
 }
 
 // nameForeign names what only looks like okra's work, which no command changes.
-func nameForeign(setup SkillsSetup) needs fs.Files | staging.Ground | io.Stderr {
+func nameForeign(setup SkillsSetup) needs fs.Files | staging.Ground | io.Stderr | fs.Entries {
 	for path in staging.Foreign(setup.Dir) { io.Stderr.Eprintln("Left alone: " + path + " (okra did not make it)") }
 }
 
 // settle finishes what the rooms of the skills folder say was under way. The
 // rule for a skill an ended run had moved in, and the lock does not have as it
 // is: it is noted in the lock, from where the run got it.
-func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | staging.Ground | time.Clock | io.Stderr {
+func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | time.Clock | io.Stderr {
 	let left = skills.Settle(setup.Dir)
 	for name in left.Back { io.Stderr.Eprintln("Put back " + name + ": an interrupted update had taken it out") }
 	if len(left.In) > 0 || len(left.Out) > 0 {
@@ -73,7 +73,7 @@ func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files
 
 // settleIfFree is settle for a command that only reads: it waits for nobody,
 // and goes on where the lock cannot be read or written.
-func settleIfFree(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Writes | staging.Ground | time.Clock | io.Stderr {
+func settleIfFree(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | time.Clock | io.Stderr {
 	if !staging.Pending(setup.Dir) { return }
 	match staging.TryTake(setup.Dir) {
 	case Some[staging.Turn] as t:
@@ -86,7 +86,7 @@ func settleIfFree(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Writes |
 }
 
 // saveOrUndo saves the lock, or takes back what this turn did to the folder.
-func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | staging.Ground {
+func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	saveOrFail(l) catch {
 	case skills.Failed as e:
 		skills.Undo(setup.Dir)

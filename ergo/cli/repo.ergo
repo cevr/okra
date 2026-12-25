@@ -31,7 +31,7 @@ func Tell(n Narrator, note repo.Note) {
 	case repo.Unfinished as u:
 		(if u.DryRun { "Would remove: " } else { "Removed: " }) + u.Path + " (an interrupted clean had begun to)"
 	case repo.LeftAlone as l:
-		"Left alone: " + l.Path + " (okra's index does not name it)"
+		"Left alone: " + l.Path + " (not okra's to remove)"
 	})
 }
 

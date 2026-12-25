@@ -6,7 +6,7 @@ import okraport/staging
 // system. Locks.LoadSeesSave runs here, never against an owner's skills.
 func NewMemory() Store {
 	let memory = fstest.NewMemory()
-	New(memory, memory, staging.NewTies(), "skills")
+	New(memory, memory, memory, staging.NewTies(), "skills")
 }
 
 let inMemory = context { skills.Locks: NewMemory() }

@@ -9,6 +9,7 @@ import okraport/localzone
 import okraport/repo
 import okraport/schedule
 import okraport/taskfile
+import okraport/tree
 import okraport/workdir
 import os
 import strings
@@ -368,11 +369,11 @@ func showLogs(id Option[string], follow bool, p Paths) fails schedule.Failed nee
 	io.Stdout.Println(schedule.DecodeUTF8(content))
 }
 
-func removeTask(id string, p Paths) fails schedule.Failed needs schedule.Tasks | io.Stderr | exec.Runner | fs.Writes {
+func removeTask(id string, p Paths) fails schedule.Failed needs schedule.Tasks | io.Stderr | exec.Runner | fs.Writes | fs.Files {
 	try launchd.Uninstall(launchd.Agents{Dir: p.Agents}, id)
 	try schedule.CheckID(id)
 	try schedule.Tasks.Delete(id)
-	fs.Writes.Remove(filepath.Join([]string{p.Logs, id + ".log"})) catch {
+	tree.File(p.Logs, filepath.Join([]string{p.Logs, id + ".log"})) catch {
 	case _:
 	}
 	io.Stderr.Eprintln("Removed task " + id)
@@ -403,7 +404,7 @@ func update(id string, patch Patch) schedule.Task fails schedule.Failed needs sc
 	next
 }
 
-func complete(id string, reason string, p Paths) fails schedule.Failed needs schedule.Tasks | io.Stderr | exec.Runner | fs.Writes {
+func complete(id string, reason string, p Paths) fails schedule.Failed needs schedule.Tasks | io.Stderr | exec.Runner | fs.Writes | fs.Files {
 	let _ = try update(id, Patch{Status: Some[schedule.Status]{Value: schedule.Completed}, LastRun: None, RunCount: None})
 	try launchd.Uninstall(launchd.Agents{Dir: p.Agents}, id)
 	io.Stderr.Eprintln("[okra schedule] Task " + id + " completed: " + reason)
