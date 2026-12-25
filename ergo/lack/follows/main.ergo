@@ -1,0 +1,16 @@
+import fs
+import os
+
+// What std has: a folder held open. Its Remove follows a link that is on the way
+// to the name, as long as the link stays inside the folder. "room/swapped" stood
+// for a real folder when it was looked at; somebody made it a link since.
+func main() fails fs.NotFound | fs.Denied | fs.Failed | fs.Escapes | fs.Exists needs os.Ambient | Console {
+	let host = fs.NewHost()
+	try host.MkdirAll("room/his")
+	try host.WriteFile("room/his/file", "his")
+	try fs.Symlink(host, "his", "room/swapped")
+	let room = try fs.OpenRoot("room")
+	try room.Remove("swapped/file")
+	let left = try room.ReadDir("his")
+	Console.Println("files left in his folder: \(len(left))")
+}

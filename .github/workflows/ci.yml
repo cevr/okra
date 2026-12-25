@@ -106,13 +106,16 @@ jobs:
         run: |
           for file in $(git ls-files 'ergo/*.ergo'); do "$ERGO" fmt --check "$file" > /dev/null; done
           for pkg in $(cd ergo && ls -d */ | tr -d /); do
-            [ "$pkg" = cmd ] && continue
+            # lack is a module of its own: programs that show what Ergo's std has not.
+            case "$pkg" in cmd | lack) continue ;; esac
             "$ERGO" test "ergo/$pkg" --seed 42
           done
           for entry in $(ls ergo/cmd); do "$ERGO" check "ergo/cmd/$entry" > /dev/null; done
 
       - name: Only package tree removes or renames
-        run: bun parity/removals.ts
+        run: |
+          bun parity/removals.ts
+          bun parity/removals-mutants.ts
 
       - name: Launcher
         run: bun parity/launcher.ts --mutants

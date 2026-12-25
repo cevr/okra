@@ -1,0 +1,10 @@
+import fs
+import os
+
+// What std has not: each line is one call that a removal by descriptor needs.
+func main() fails fs.NotFound | fs.Denied | fs.Failed | fs.Escapes needs os.Ambient | Console {
+	let parent = try fs.OpenRoot(".")
+	let sub = try parent.OpenRoot("room")
+	let entry = try parent.ReadEntry("room")
+	try parent.Rename("room", "aside")
+}
