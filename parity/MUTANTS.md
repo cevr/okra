@@ -60,7 +60,7 @@ case cannot reach them, because a process case has no terminal.
 
 ## Interrupted work (`bun parity/interrupted-mutants.ts`; every mutant runs, all failures are listed at the end)
 
-Each names the line of `parity/interrupted.ts` that must fail. No other suite stops okra part way or puts look-alike folders beside its own.
+Each names the line of `parity/interrupted.ts` that must fail, or the law of a package, or `parity/removals.ts`. No other suite stops okra part way or puts look-alike folders beside its own.
 
 - `clean-trusts-the-name`: clean removes every `.clean-*` and `.okra-*` folder, whoever made it.
 - `mark-text-not-checked`: any link beside a staging folder makes it okra's, whatever the link says.
@@ -69,6 +69,17 @@ Each names the line of `parity/interrupted.ts` that must fail. No other suite st
 - `list-skips-the-stale-sweep`: `okra skills` leaves what a killed add left.
 - `lock-not-reconciled-first`: a writing skills command starts on a lock that differs from the folder.
 - `ctrl-c-leaves-staging`: Ctrl-C ends a skills command without settling its work.
+- `room-needs-no-record`, `list-sweeps-what-is-not-recorded`: any folder in okra's area is a room, for a writing command and for `okra skills`.
+- `room-may-be-a-link`: a link in the place of a recorded room is taken for the room.
+- `manifest-may-be-a-link`: a manifest somebody linked in says what okra removes.
+- `half-a-manifest-is-not-okras`: a run that ended while it made the manifest leaves its area for good.
+- `room-made-before-its-record`: a run that ends between the two leaves a folder nobody can prove is okra's (law in `ergo/staging`).
+- `removal-descends-a-link`, `removal-goes-by-way-of-a-link`: a link inside a tree, or on the way to it, leads okra to the owner's files.
+- `removal-crosses-to-another-disk`: a disk mounted in a tree is emptied (test in `ergo/tree`).
+- `fetch-resets-a-linked-clone`: `repo fetch` runs `git reset --hard` in the owner's clone behind a link.
+- `another-remover`: a command calls the host's remove itself (`parity/removals.ts`).
+- `half-skill-counts-as-installed`: `skills add` leaves the half skill of an earlier okra.
+- `half-skill-may-hold-anything`: `skills add` replaces a folder that holds something of the owner's.
 
 ## SHIP: the package launcher (`bun parity/launcher.ts --mutants`; no earlier probe ran the package layout)
 
