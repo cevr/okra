@@ -55,7 +55,7 @@ const mutants = [
     file: "cachefile/tree.ergo",
     from: "if len(parts) < 2 || !Exists(dir) { return normalized }",
     to: "if len(parts) < 2 || Exists(dir) { return normalized }",
-    seam: "case-folder",
+    law: "cachefile",
   },
   {
     name: "crates-without-user-agent",

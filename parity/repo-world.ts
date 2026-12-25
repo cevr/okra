@@ -272,9 +272,37 @@ export async function build(dir: string): Promise<World> {
   // writes into .git must not follow the host: the reflog names a fixed
   // committer, an empty template adds no hooks, description or excludes, and
   // no automatic maintenance or gc leaves a lock or a pack behind (a stray
-  // objects/maintenance.lock once showed as a mismatch).
+  // objects/maintenance.lock once showed as a mismatch). A clone on a disk that
+  // folds case or composes names, as a Mac's does, gets two more lines in
+  // .git/config, and the cache's sizes count them; the git on PATH here, which
+  // both sides run, takes them out again. A Mac's tar ends with 1 on a broken
+  // archive and GNU's with 2, which okra prints; the tar on PATH here ends with 2.
+  const real = (name: string) =>
+    spawnSync("/bin/sh", ["-c", `command -v ${name}`], {
+      env: fixedEnv,
+      encoding: "utf8",
+    }).stdout.trim();
+  await mkdir(join(dir, "bin"), { recursive: true });
+  await writeFile(
+    join(dir, "bin/git"),
+    `#!/bin/sh
+real='${real("git")}'
+"$real" "$@" || exit $?
+[ "$1" = clone ] || exit 0
+for dest; do :; done
+for key in ignorecase precomposeunicode; do
+  "$real" -C "$dest" config --local --unset-all "core.$key"
+done
+exit 0
+`,
+    { mode: 0o755 },
+  );
+  await writeFile(join(dir, "bin/tar"), `#!/bin/sh\n'${real("tar")}' "$@" || exit 2\n`, {
+    mode: 0o755,
+  });
   await mkdir(join(dir, "template"), { recursive: true });
   const gitEnv: Record<string, string> = {
+    PATH: `${join(dir, "bin")}:${fixedEnv.PATH}`,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_TEMPLATE_DIR: join(dir, "template"),

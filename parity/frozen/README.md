@@ -14,7 +14,14 @@ archive` of it, with this harness's repo world) once CI showed that the files
 git writes into a clone's `.git` followed the host: the reflog named the host's
 committer, and git's template set the hooks and their modes. The world now
 fixes the committer and uses an empty template, and the remote's path has the
-recorded length (see `parity/repo.ts`).
+recorded length (see `parity/repo.ts`). On macOS git also writes two settings
+of the disk into a clone's `.git/config` (`core.ignorecase` and
+`core.precomposeunicode`, 45 bytes), which okra counts in a checkout's size, so
+the `git` of the repo world unsets both after a clone, for either program
+(`parity/repo-world.ts`). Its `tar` ends with GNU's status 2 on a broken archive,
+where a Mac's ends with 1. A Mac's disk also folds case, so `acme/gizmo` is the
+folder `Acme/Gizmo` there and is printed as asked; `parity/repo.ts` then takes
+either spelling of that one folder.
 
 One file per suite and seed: `<suite>-<seed>.json`, with one entry per case
 step. The until property also records per host zone:

@@ -2,6 +2,7 @@
 // the cache tree git and tar leave and metadata.json bytes. A checker cannot
 // observe git, tar or the file system. All peers are local and synthetic.
 import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import {
   lstat,
@@ -27,8 +28,7 @@ const candidate = arg("binary") ?? join(root, "bin/okra-ergo-parity");
 const seed = Number(arg("seed") ?? 42);
 const only = arg("case");
 // --reference=DIR runs the TypeScript CLI (bun parity/reference.ts DIR) beside
-// the port instead of reading its records. The records were made on Linux: git
-// writes another .git/config on macOS, and the cache's sizes count its bytes.
+// the port instead of reading its records.
 const reference = arg("reference");
 // A fetched clone's .git/FETCH_HEAD names the remote by its path, and the
 // clone's size (the --json size, metadata, the "Size:" line) counts those
@@ -43,7 +43,13 @@ const world = await build(worldLink);
 const started = Date.now();
 
 type Step = { args: string[]; usage?: boolean; declared?: string; before?: () => Promise<void> };
-type Session = { name: string; setup?: (dir: string) => Promise<void>; steps: Step[] };
+// folder is a cached checkout's place that a step asks for in other case.
+type Session = {
+  name: string;
+  folder?: string;
+  setup?: (dir: string) => Promise<void>;
+  steps: Step[];
+};
 const step = (...args: string[]): Step => ({ args });
 const usage = (...args: string[]): Step => ({ args, usage: true });
 const day = 86_400_000;
@@ -133,6 +139,7 @@ const sessions: Session[] = [
   },
   {
     name: "case-folder",
+    folder: ".cache/repo/Acme/Gizmo",
     setup: (dir) =>
       mkdir(join(dir, ".cache/repo/Acme/Gizmo"), { recursive: true }).then(() => undefined),
     steps: [step("repo", "fetch", "acme/gizmo", "--json"), step("repo", "path", "acme/GIZMO")],
@@ -425,6 +432,15 @@ async function execute(program: string[], args: string[], cwd: string) {
 
 const records = reference ? undefined : frozen("repo", seed, Boolean(only));
 const oracle = command(reference ?? "");
+// The records are from a disk that keeps case apart. On one that folds it, a
+// Mac's, the asked name is the folder itself, and either program names it as
+// asked; so there both sides' spelling of that one folder is the recorded one.
+// The law FoundInAnyCase of ergo/cachefile holds the rule on every host.
+const folds = existsSync(scratch.toUpperCase()) && existsSync(scratch.toLowerCase());
+const spelled = (result: Result, folder?: string) => {
+  const text = JSON.stringify(result);
+  return records && folds && folder ? text.replace(new RegExp(folder, "gi"), folder) : text;
+};
 let compared = 0;
 try {
   for (const session of sessions.filter((s) => !only || s.name === only)) {
@@ -458,7 +474,7 @@ try {
           );
         got.err = want.err;
       }
-      if (JSON.stringify(want) !== JSON.stringify(got)) {
+      if (spelled(want, session.folder) !== spelled(got, session.folder)) {
         console.error(
           JSON.stringify(
             {
