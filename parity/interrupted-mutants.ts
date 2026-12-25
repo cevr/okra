@@ -404,8 +404,16 @@ const mutants: Mutant[] = [
   {
     name: "bin-not-read-again",
     file: "aside/aside.ergo",
-    from: "\t\tif !isAs(trash, strconv.Itoa(i), p) { return p.Path }\n\t\tFolders.Remove(trash",
-    to: "\t\tFolders.Remove(trash",
+    from: "\t\tif !isBinned(trash, i, p) { return p.Path }\n\t\t// The host",
+    to: "\t\t// The host",
+    guard: "test aside",
+    fails: "NothingOfHisIsLost",
+  },
+  {
+    name: "folder-not-looked-at-in-the-bin",
+    file: "aside/aside.ergo",
+    from: "\tif !isAs(trash, strconv.Itoa(i), p) { return false }\n\tif p.Kind != Folder",
+    to: "\tif p.Kind == Folder { return true }\n\tif !isAs(trash, strconv.Itoa(i), p) { return false }\n\tif p.Kind != Folder",
     guard: "test aside",
     fails: "NothingOfHisIsLost",
   },

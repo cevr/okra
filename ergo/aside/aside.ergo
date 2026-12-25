@@ -1,4 +1,5 @@
 import filepath
+import fs
 import hex
 import sha256
 import slices
@@ -20,12 +21,13 @@ type Held { Number int }
 
 type Kind = File{} | Folder{} | Link{} | Other{}
 
-// Entry is what a name in a folder is, a link itself and not what it leads to.
-type Entry { Kind Kind, Perm int, Size int, Dev int, Ino int }
+// FolderEntry is what a name in a folder is, a link itself and not what it leads
+// to, with its mode.
+type FolderEntry { Entry fs.Entry, Perm int }
 
-// Absent is a name that is not there, and Taken one that is.
+// Absent is a name that is not there, and Exists one that is.
 type Absent { Name string }
-type Taken { Name string }
+type Exists { Name string }
 
 // Refused is what the host would not do, for its reason: a folder that is not
 // empty, a link where a folder was asked for, a right that okra has not.
@@ -36,18 +38,17 @@ type Refused { Name string, Reason string }
 type Folders {
 	OpenFolder(path string) Held fails Absent | Refused,
 	Open(at Held, name string) Held fails Absent | Refused,
-	Self(of Held) Entry fails Refused,
-	Entry(at Held, name string) Entry fails Absent | Refused,
+	Self(of Held) FolderEntry fails Refused,
+	Entry(at Held, name string) FolderEntry fails Absent | Refused,
 	Names(at Held) []string fails Refused,
 	// Read is the text of a file; anything else is refused.
 	Read(at Held, name string) string fails Absent | Refused,
 	// Move never takes the place of something.
-	Move(at Held, name string, to Held, called string) fails Absent | Taken | Refused,
-	// Remove takes a file or a link, and RemoveFolder an empty folder: each refuses
-	// the other, for the name may lead to something else by now.
+	Move(at Held, name string, to Held, called string) fails Absent | Exists | Refused,
+	// Remove takes a file, a link or an empty folder, whichever it is by now: so okra
+	// moves a thing into its bin and looks at it there first.
 	Remove(at Held, name string) fails Absent | Refused,
-	RemoveFolder(at Held, name string) fails Absent | Refused,
-	Make(at Held, name string, perm int) fails Taken | Refused,
+	Make(at Held, name string, perm int) fails Exists | Refused,
 }
 
 // Part is one thing in a folder, as a record has it. "." is the folder itself.
@@ -62,7 +63,7 @@ let old = "old"
 let bin = "bin"
 
 // Aside moves name into the room; false is that there was none.
-func Aside(parent Held, name string, room Held) bool fails Taken | Refused needs Folders {
+func Aside(parent Held, name string, room Held) bool fails Exists | Refused needs Folders {
 	try Folders.Move(parent, name, room, old) catch {
 	case Absent:
 		return false
@@ -106,48 +107,61 @@ func Finish(parent Held, name string, room Held, record []Part) Outcome needs Fo
 // emptied takes everything of record out of the room; what it gives is the first
 // thing that was not as record has it, and then nothing of somebody else's is gone.
 func emptied(room Held, trash Held, record []Part, open Map[string, Held]) string needs Folders {
-	for i, p in record {
-		if p.Kind == Folder { continue }
-		match open.Get(filepath.Dir(p.Path)) {
+	for i in inwards(record) {
+		let p = record[i]
+		let from = open.Get(filepath.Dir(p.Path))
+		let (at, name) = match from {
 		case None:
 			return p.Path
-		case Some[Held] as at:
-			Folders.Move(at.Value, filepath.Base(p.Path), trash, strconv.Itoa(i)) catch {
-			case _:
-				return p.Path
-			}
+		case Some[Held] as held:
+			if p.Path == "." { (room, old) } else { (held.Value, filepath.Base(p.Path)) }
 		}
-		if !isAs(trash, strconv.Itoa(i), p) { return p.Path }
-	}
-	// The folders are empty now. One that is not has something new in it.
-	let folders = slices.SortStableFunc(slices.Filter(record, func(p Part) bool { p.Kind == Folder }), func(a Part, b Part) int { depth(b.Path) - depth(a.Path) })
-	for p in folders {
-		if p.Path == "." { continue }
-		match open.Get(filepath.Dir(p.Path)) {
-		case None:
+		Folders.Move(at, name, trash, strconv.Itoa(i)) catch {
+		case _:
 			return p.Path
-		case Some[Held] as at:
-			Folders.RemoveFolder(at.Value, filepath.Base(p.Path)) catch {
-			case _:
-				return p.Path
-			}
 		}
-	}
-	Folders.RemoveFolder(room, old) catch {
-	case _:
-		return "."
+		if !isBinned(trash, i, p) { return p.Path }
 	}
 	purged(trash, record)
+}
+
+// inwards is the order in which record comes apart: the files and links, and then
+// each folder after what was in it.
+func inwards(record []Part) []int {
+	let mut order = []int{}
+	for i, p in record { if p.Kind != Folder { order = order.Append(i) } }
+	let mut folders = []int{}
+	for i, p in record { if p.Kind == Folder { folders = folders.Append(i) } }
+	folders = slices.SortStableFunc(folders, func(a int, b int) int { depth(record[b].Path) - depth(record[a].Path) })
+	for i in folders { order = order.Append(i) }
+	order
+}
+
+// isBinned is whether the bin has part i just as the record has it; a folder in
+// the bin is one that nothing is in.
+func isBinned(trash Held, i int, p Part) bool needs Folders {
+	if !isAs(trash, strconv.Itoa(i), p) { return false }
+	if p.Kind != Folder { return true }
+	let folder = Folders.Open(trash, strconv.Itoa(i)) catch {
+	case _:
+		return false
+	}
+	let names = Folders.Names(folder) catch {
+	case Refused:
+		return false
+	}
+	len(names) == 0
 }
 
 // purged empties the bin of what record has. Nobody finds these any more, but who
 // had one open may still have written in it: it gives the first that changed.
 func purged(trash Held, record []Part) string needs Folders {
 	let held = binned(trash, record)
-	for i in held { if !isAs(trash, strconv.Itoa(i), record[i]) { return record[i].Path } }
+	for i in held { if !isBinned(trash, i, record[i]) { return record[i].Path } }
 	for i in held {
 		let p = record[i]
-		if !isAs(trash, strconv.Itoa(i), p) { return p.Path }
+		if !isBinned(trash, i, p) { return p.Path }
+		// The host keeps a folder that something came into since.
 		Folders.Remove(trash, strconv.Itoa(i)) catch {
 		case _:
 			return p.Path
@@ -161,7 +175,7 @@ func depth(path string) int { if path == "." { 0 } else { strings.Count(path, "/
 // binned is the parts of record that are in the bin, by their number.
 func binned(trash Held, record []Part) []int needs Folders {
 	let mut out = []int{}
-	for i, p in record { if p.Kind != Folder && is(trash, strconv.Itoa(i)) { out = out.Append(i) } }
+	for i in inwards(record) { if is(trash, strconv.Itoa(i)) { out = out.Append(i) } }
 	out
 }
 
@@ -171,14 +185,14 @@ func refill(room Held, trash Held, record []Part) needs Folders {
 	if len(binned(trash, record)) == 0 { return }
 	for p in record {
 		if p.Kind != Folder { continue }
-		let _ = folderFor(room, p.Path, record) catch {
+		let _ = folderFor(room, trash, p.Path, record) catch {
 		case Refused:
 			continue
 		}
 	}
 	for i, p in record {
 		if p.Kind == Folder || !is(trash, strconv.Itoa(i)) { continue }
-		let at = folderFor(room, filepath.Dir(p.Path), record) catch {
+		let at = folderFor(room, trash, filepath.Dir(p.Path), record) catch {
 		case Refused:
 			continue
 		}
@@ -186,17 +200,18 @@ func refill(room Held, trash Held, record []Part) needs Folders {
 	}
 }
 
-// folderFor is the folder path of what was moved aside, made again if it is gone.
-func folderFor(room Held, path string, record []Part) Held fails Refused needs Folders {
-	let perm = match slices.Find(record, func(p Part) bool { p.Path == path }) {
-	case None:
-		448
-	case Some[Part] as p:
-		p.Value.Perm
+// folderFor is the folder path of what was moved aside: out of the bin if it is
+// there, and made again if it is gone.
+func folderFor(room Held, trash Held, path string, record []Part) Held fails Refused needs Folders {
+	let (at, name) = if path == "." { (room, old) } else { (try folderFor(room, trash, filepath.Dir(path), record), filepath.Base(path)) }
+	let mut perm = 448
+	for i, p in record {
+		if p.Path != path { continue }
+		perm = p.Perm
+		if is(trash, strconv.Itoa(i)) { let _ = settled(trash, strconv.Itoa(i), at, name) }
 	}
-	let (at, name) = if path == "." { (room, old) } else { (try folderFor(room, filepath.Dir(path), record), filepath.Base(path)) }
 	try Folders.Make(at, name, perm) catch {
-	case Taken:
+	case Exists:
 	}
 	try Folders.Open(at, name) catch {
 	case Absent:
@@ -213,7 +228,7 @@ func settled(from Held, what string, at Held, name string) string needs Folders 
 	let mut to = name
 	for n in 1..1000 {
 		Folders.Move(from, what, at, to) catch {
-		case Taken:
+		case Exists:
 			to = name + ".okra-kept-" + strconv.Itoa(n)
 			continue
 		case Absent, Refused:
@@ -226,7 +241,7 @@ func settled(from Held, what string, at Held, name string) string needs Folders 
 
 func binOf(room Held) Held fails Refused needs Folders {
 	try Folders.Make(room, bin, 448) catch {
-	case Taken:
+	case Exists:
 	}
 	try Folders.Open(room, bin) catch {
 	case Absent:
@@ -236,7 +251,7 @@ func binOf(room Held) Held fails Refused needs Folders {
 
 // drop removes an empty folder; one that is not empty stays.
 func drop(at Held, name string) needs Folders {
-	Folders.RemoveFolder(at, name) catch {
+	Folders.Remove(at, name) catch {
 	case _:
 	}
 }
@@ -316,19 +331,19 @@ func isSelf(at Held, name string, h Held) bool needs Folders {
 	case Refused:
 		return false
 	}
-	named.Dev == self.Dev && named.Ino == self.Ino
+	named.Entry.ID == self.Entry.ID
 }
 
 func sameDisk(a Held, b Held) bool needs Folders {
-	let one = Folders.Self(a) catch {
+	let first = Folders.Self(a) catch {
 	case Refused:
 		return false
 	}
-	let two = Folders.Self(b) catch {
+	let second = Folders.Self(b) catch {
 	case Refused:
 		return false
 	}
-	one.Dev == two.Dev
+	fs.Dev(first.Entry.ID) == fs.Dev(second.Entry.ID)
 }
 
 func partAt(at Held, name string, path string) Part needs Folders {
@@ -336,20 +351,24 @@ func partAt(at Held, name string, path string) Part needs Folders {
 	case _:
 		return unknown(path)
 	}
-	match e.Kind {
-	case Folder:
+	match e.Entry.Kind {
+	case fs.DirEntry:
 		Part{Path: path, Kind: Folder, Perm: e.Perm, Size: 0, Digest: "-"}
-	case File:
+	case fs.FileEntry:
 		let text = Folders.Read(at, name) catch {
 		case _:
 			return unknown(path)
 		}
 		Part{Path: path, Kind: File, Perm: e.Perm, Size: len(text), Digest: hex.Encode(sha256.Sum(text))}
-	case _:
-		// Neither can change and stay the one it is.
-		Part{Path: path, Kind: e.Kind, Perm: 0, Size: 0, Digest: strconv.Itoa(e.Dev) + ":" + strconv.Itoa(e.Ino)}
+	case fs.SymlinkEntry:
+		one(path, Link, e.Entry.ID)
+	case fs.OtherEntry:
+		one(path, Other, e.Entry.ID)
 	}
 }
+
+// one is a thing that cannot change and stay the one it is.
+func one(path string, kind Kind, id fs.FileID) Part { Part{Path: path, Kind: kind, Perm: 0, Size: 0, Digest: "\(fs.Dev(id)):\(fs.Ino(id))"} }
 
 func isAs(at Held, name string, p Part) bool needs Folders { p.Digest != "" && partAt(at, name, p.Path) == p }
 

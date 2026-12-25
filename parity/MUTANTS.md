@@ -97,7 +97,7 @@ Each names the line of `parity/interrupted.ts` that must fail, or the law of a p
 - `before-the-move-not-compared`: the same, for a run killed before it had moved the skill out.
 - `update-by-another-spelling`, `place-by-another-spelling`, `remove-by-another-spelling-unproved`: a lock entry acts on a folder that the disk only takes for its own (`parity/spelling.ts`).
 - `spelling-not-named`: such an entry is passed over in silence.
-- `new-things-not-seen`, `bin-not-read-again`, `taken-name-ends-it`, `bin-not-put-back`: a removal by opened folder loses what somebody wrote meanwhile (tests in `ergo/aside`).
+- `new-things-not-seen`, `bin-not-read-again`, `folder-not-looked-at-in-the-bin`, `taken-name-ends-it`, `bin-not-put-back`: a removal by opened folder loses what somebody wrote meanwhile (tests in `ergo/aside`).
 - `stopped-removal-forgotten`: a removal killed half-way leaves okra's own files for good (the same).
 
 `bun parity/removals-mutants.ts` adds sixteen hidden removals to one copy of the port (a call on two lines, a renamed capability, the host's own function, a removal used as a value, an opened folder's, a rename, a file written over, `rm` by path, by variable, by a shell and by `env`, `cp`, `git clean`, Go code, a judged call changed, a row with no call): the check must name each at its place.

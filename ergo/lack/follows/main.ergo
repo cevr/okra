@@ -1,8 +1,9 @@
 import fs
 import os
 
-// What std has: a folder held open. Its Remove follows a link that is on the way
-// to the name, as long as the link stays inside the folder. "room/swapped" stood
+// What std has: a folder held open. By its rule (stdlib.md, Root) nothing outside
+// it is reached, and a link on the way that stays inside is followed: so it is no
+// tool for a removal. "room/swapped" stood
 // for a real folder when it was looked at; somebody made it a link since.
 func main() fails fs.NotFound | fs.Denied | fs.Failed | fs.Escapes | fs.Exists needs os.Ambient | Console {
 	let host = fs.NewHost()

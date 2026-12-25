@@ -1,7 +1,9 @@
+import fs
 import slices
 import strconv
 import strings
 import sync
+import time
 
 // Memory is Folders with no disk, and with somebody else at work in it: before
 // call number When of okra's he does Act. A call past Dead does nothing, as if
@@ -77,9 +79,20 @@ func called(m Memory, what string) fails Refused {
 	}
 }
 
-func entryOf(m Memory, id int) Entry {
+func entryOf(m Memory, id int) FolderEntry {
 	let n = m.state.Get().Nodes[id]
-	Entry{Kind: n.Kind, Perm: n.Perm, Size: len(n.Text), Dev: n.Dev, Ino: id}
+	let kind fs.EntryKind = match n.Kind {
+	case File:
+		fs.FileEntry
+	case Folder:
+		fs.DirEntry
+	case Link:
+		fs.SymlinkEntry
+	case Other:
+		fs.OtherEntry
+	}
+	let never = time.Unix(int64(0), int64(0))
+	FolderEntry{Entry: fs.Entry{Kind: kind, Size: len(n.Text), AllocatedBytes: 0, ModTime: never, AccessTime: never, Nlink: 1, ID: fs.NewFileID(uint64(n.Dev), uint64(id))}, Perm: n.Perm}
 }
 
 func found(m Memory, at Held, name string) int fails Absent {
@@ -96,16 +109,16 @@ func OpenFolder(m Memory, _ string) Held fails Absent | Refused {
 func Open(m Memory, at Held, name string) Held fails Absent | Refused {
 	try called(m, "open "+name)
 	let id = try found(m, at, name)
-	if entryOf(m, id).Kind != Folder { return Refused{Name: name, Reason: "not a directory"} }
+	if m.state.Get().Nodes[id].Kind != Folder { return Refused{Name: name, Reason: "not a directory"} }
 	Held{Number: id}
 }
 
-func Self(m Memory, of Held) Entry fails Refused {
+func Self(m Memory, of Held) FolderEntry fails Refused {
 	try called(m, "self")
 	entryOf(m, of.Number)
 }
 
-func Entry(m Memory, at Held, name string) Entry fails Absent | Refused {
+func Entry(m Memory, at Held, name string) FolderEntry fails Absent | Refused {
 	try called(m, "entry "+name)
 	entryOf(m, try found(m, at, name))
 }
@@ -120,14 +133,14 @@ func Names(m Memory, at Held) []string fails Refused {
 func Read(m Memory, at Held, name string) string fails Absent | Refused {
 	try called(m, "read "+name)
 	let id = try found(m, at, name)
-	if entryOf(m, id).Kind != File { return Refused{Name: name, Reason: "not a file"} }
+	if m.state.Get().Nodes[id].Kind != File { return Refused{Name: name, Reason: "not a file"} }
 	m.state.Get().Nodes[id].Text
 }
 
-func Move(m Memory, at Held, name string, to Held, under string) fails Absent | Taken | Refused {
+func Move(m Memory, at Held, name string, to Held, under string) fails Absent | Exists | Refused {
 	try called(m, "move "+name)
 	let id = try found(m, at, name)
-	if kid(m, to.Number, under) != 0 { return Taken{Name: under} }
+	if kid(m, to.Number, under) != 0 { return Exists{Name: under} }
 	let mut s = m.state.Get()
 	if s.Nodes[to.Number].Gone { return Refused{Name: under, Reason: "no such file or directory"} }
 	s.Nodes[to.Number].Kids[under] = id
@@ -137,14 +150,7 @@ func Move(m Memory, at Held, name string, to Held, under string) fails Absent | 
 
 func Remove(m Memory, at Held, name string) fails Absent | Refused {
 	try called(m, "remove "+name)
-	if entryOf(m, try found(m, at, name)).Kind == Folder { return Refused{Name: name, Reason: "is a directory"} }
-	unlinked(m, at.Number, name)
-}
-
-func RemoveFolder(m Memory, at Held, name string) fails Absent | Refused {
-	try called(m, "rmdir "+name)
 	let id = try found(m, at, name)
-	if entryOf(m, id).Kind != Folder { return Refused{Name: name, Reason: "not a directory"} }
 	if len(m.state.Get().Nodes[id].Kids) > 0 { return Refused{Name: name, Reason: "directory not empty"} }
 	unlinked(m, at.Number, name)
 }
@@ -156,9 +162,9 @@ func unlinked(m Memory, at int, name string) {
 	dropped(m, at, name)
 }
 
-func Make(m Memory, at Held, name string, perm int) fails Taken | Refused {
+func Make(m Memory, at Held, name string, perm int) fails Exists | Refused {
 	try called(m, "make "+name)
-	if kid(m, at.Number, name) != 0 { return Taken{Name: name} }
+	if kid(m, at.Number, name) != 0 { return Exists{Name: name} }
 	if added(m, at.Number, name, folderNode(perm)) == 0 { return Refused{Name: name, Reason: "no such file or directory"} }
 }
 
