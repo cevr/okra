@@ -47,6 +47,27 @@ func nameForeign(setup SkillsSetup) needs fs.Files | staging.Ground | io.Stderr 
 	for r in skills.RefusedNotes(setup.Dir) { io.Stderr.Eprintln("Refused: " + r.Room + ": its record names " + skills.Quote(r.Name) + ", which is not a skill's name") }
 }
 
+// notItsName is an entry of the lock that reaches a folder only because the disk
+// takes the folder's name for the entry's.
+type notItsName { Name string, Folder string }
+
+func misnamed(setup SkillsSetup) []notItsName needs skills.Locks | fs.Files | fs.Entries {
+	let lock = skills.Locks.Load() catch {
+	case skills.LockFailed:
+		return []notItsName{}
+	}
+	let names = skills.Names(setup.Dir)
+	let mut out = []notItsName{}
+	for n in skills.Entries(lock) {
+		match skills.SpelledIn(names, setup.Dir, n.Name) {
+		case Some[string] as folder:
+			out = out.Append(notItsName{Name: n.Name, Folder: folder.Value})
+		case None:
+		}
+	}
+	out
+}
+
 // refusedNames is the names in the lock that no skill can have. A lock that
 // cannot be read has none: what then needs the lock says so.
 func refusedNames() []string needs skills.Locks {
@@ -58,8 +79,9 @@ func refusedNames() []string needs skills.Locks {
 }
 
 // nameRefused names the entries of the lock that no command acts on.
-func nameRefused(setup SkillsSetup) needs skills.Locks | io.Stderr {
+func nameRefused(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Entries | io.Stderr {
 	for name in refusedNames() { io.Stderr.Eprintln("Refused: the lock's entry " + skills.Quote(name) + ", which is not a skill's name") }
+	for m in misnamed(setup) { io.Stderr.Eprintln("Refused: the lock's entry " + skills.Quote(m.Name) + ", because the folder is called " + skills.Quote(m.Folder) + "; drop the entry with: okra skills remove " + typed(m.Name)) }
 }
 
 // notWhatOkraWrote names a folder that a stopped run was changing, and that has
@@ -96,15 +118,8 @@ func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files
 		}
 		let mut theirs = []skills.Altered{}
 		for c in left.Altered {
-			match skills.Get(lock, c.Name) {
-			case None:
-				theirs = theirs.Append(c)
-			case Some[skills.Entry] as e:
-				// It may be just what the lock has: the skill before the update.
-				if isLocked(setup, c.Name, e.Value) { continue }
-				lock = skills.LetGo(lock, c)
-				theirs = theirs.Append(c)
-			}
+			lock = skills.LetGo(lock, c)
+			theirs = theirs.Append(c)
 		}
 		if lock != was { try saveOrFail(lock) }
 		for line in said { io.Stderr.Eprintln(line) }

@@ -1,11 +1,9 @@
 import crc32
 import filepath
 import fs
-import hex
 import okraport/jsview
 import okraport/staging
 import okraport/tree
-import sha256
 import slices
 import strconv
 import strings
@@ -150,8 +148,9 @@ func Place(dir string, name string, files []File, from Origin, ours bool) Placed
 			return denied(k.Path)
 		}
 	}
+	let was = if ours { scan(folder) } else { []wrote{} }
 	let room = try roomFor(dir, name)
-	moveIn(dir, name, room, files, noteText(placing, placed, from, listed(files)), ours) catch {
+	moveIn(dir, room, placed, from, files, was, ours) catch {
 	case DiskRefused as e:
 		staging.Close(dir, room)
 		return e
@@ -180,15 +179,54 @@ func free(dir string, name string) fails NotOurs needs fs.Files | fs.Entries | s
 	return NotOurs{Path: folder}
 }
 
-func moveIn(dir string, name string, room string, files []File, note string, ours bool) fails DiskRefused | NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+// OtherSpelling is the name that the disk has for what it finds as name, where
+// that is another: a disk may take names that differ by case, or by Unicode form,
+// for one. What it finds that way is not the folder that the name says.
+func OtherSpelling(dir string, name string) Option[string] needs fs.Files | fs.Entries { SpelledIn(Names(dir), dir, name) }
+
+// Names is what the disk calls all in dir; none where it does not say.
+func Names(dir string) []string needs fs.Files {
+	fs.Files.ReadDir(dir) catch {
+	case _:
+		[]string{}
+	}
+}
+
+// SpelledIn is OtherSpelling among the names of dir.
+func SpelledIn(names []string, dir string, name string) Option[string] needs fs.Files | fs.Entries {
+	let folder = filepath.Join([]string{dir, name})
+	if slices.Contains(names, name) || !here(folder) { return None }
+	for other in names { if isSame(folder, filepath.Join([]string{dir, other})) { return Some[string]{Value: other} } }
+	Some[string]{Value: name}
+}
+
+func isSame(a string, b string) bool needs fs.Entries {
+	let one = fs.Entries.ReadEntry(a) catch {
+	case _:
+		return false
+	}
+	let two = fs.Entries.ReadEntry(b) catch {
+	case _:
+		return false
+	}
+	one.ID == two.ID
+}
+
+func moveIn(dir string, room string, placed Placed, from Origin, files []File, was []wrote, ours bool) fails DiskRefused | NotOurs needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+	let name = placed.name
 	let folder = filepath.Join([]string{dir, name})
 	// The note says what okra is about to write, before it writes any of it. The
 	// folder is there first: a room whose folder is gone has moved it in.
 	try folderAt(incomingAt(room))
-	try noted(room, note, ours || here(folder))
+	try noted(room, noteText(placing, placed, from, listed(files, permOf(incomingAt(room))), was), ours || here(folder))
 	try fill(dir, incomingAt(room), files)
 	// Somebody may have made the folder while the files were written.
 	if !ours { try free(dir, name) }
+	match OtherSpelling(dir, name) {
+	case Some[string] as other:
+		return NotOurs{Path: filepath.Join([]string{dir, other.Value})}
+	case None:
+	}
 	if here(folder) { let _ = try moved(dir, folder, formerAt(room)) }
 	let _ = moved(dir, incomingAt(room), folder) catch {
 	case DiskRefused as e:
@@ -243,7 +281,7 @@ func Clear(dir string, name string) Gone fails DiskRefused needs fs.Files | fs.W
 	}
 	let room = try roomFor(dir, name)
 	let gone = Gone{name: name, was: true}
-	takeOut(dir, folder, room, noteText(removing, Placed{name: name, hash: ""}, Origin{Source: "", SkillPath: "", Ref: None}, []wrote{})) catch {
+	takeOut(dir, folder, room, noteText(removing, Placed{name: name, hash: ""}, Origin{Source: "", SkillPath: "", Ref: None}, []wrote{}, scan(folder))) catch {
 	case DiskRefused as e:
 		staging.Close(dir, room)
 		return e
@@ -292,16 +330,18 @@ func tryMove(dir string, from string, to string) needs fs.Files | fs.Writes {
 let placing = "place"
 let removing = "remove"
 
-// note is what a room is for. Files is what okra writes in the skill's folder,
-// each with its size and digest: a folder with anything else in it is not what
-// okra made, whatever the note's name says.
-type note { Kind string, Name string, Hash string, From Origin, Files []wrote }
+// note is what a room is for. Files is what okra writes in the skill's folder:
+// a folder with anything else in it, or with anything of it otherwise, is not what
+// okra made, whatever the note's name says. Was is what the folder held when okra
+// was about to take it away.
+type note { Kind string, Name string, Hash string, From Origin, Files []wrote, Was []wrote }
 
 // noteText ends with the lock's form of the skill, so a note that was cut short
 // anywhere does not read as one.
-func noteText(kind string, p Placed, from Origin, files []wrote) string {
+func noteText(kind string, p Placed, from Origin, files []wrote, was []wrote) string {
 	let mut lines = []string{kind}
-	for f in files { lines = lines.Append("\(f.Size) " + f.Digest + " " + Quote(f.Path)) }
+	for f in files { lines = lines.Append("new " + lineOf(f)) }
+	for f in was { lines = lines.Append("was " + lineOf(f)) }
 	strings.Join(lines, "\n") + "\n" + Encode(put(EmptyLock(), p.name, Entry{Source: from.Source, SkillPath: from.SkillPath, Ref: from.Ref, Hash: Some[string]{Value: p.hash}, InstalledAt: "", UpdatedAt: ""}))
 }
 
@@ -328,12 +368,13 @@ func noteOf(room string) Option[note] needs fs.Files | staging.Ground {
 	let lines = strings.Split(text[:len(text)-1], "\n")
 	if len(lines) < 2 || (lines[0] != placing && lines[0] != removing) { return None }
 	let mut files = []wrote{}
+	let mut was = []wrote{}
 	for line in lines[1 : len(lines)-1] {
 		match writtenOf(line) {
 		case None:
 			return None
 		case Some[wrote] as w:
-			files = files.Append(w.Value)
+			if strings.HasPrefix(line, "new ") { files = files.Append(w.Value) } else { was = was.Append(w.Value) }
 		}
 	}
 	let l = Decode(lines[len(lines)-1]) catch {
@@ -348,91 +389,120 @@ func noteOf(room string) Option[note] needs fs.Files | staging.Ground {
 	case Some[string] as h:
 		h.Value
 	}
-	Some[note]{Value: note{Kind: lines[0], Name: n.Name, Hash: hash, From: Origin{Source: n.Entry.Source, SkillPath: n.Entry.SkillPath, Ref: n.Entry.Ref}, Files: files}}
+	Some[note]{Value: note{Kind: lines[0], Name: n.Name, Hash: hash, From: Origin{Source: n.Entry.Source, SkillPath: n.Entry.SkillPath, Ref: n.Entry.Ref}, Files: files, Was: was}}
 }
 
+func lineOf(w wrote) string { w.Kind + " " + strconv.Itoa(w.Perm) + " " + strconv.Itoa(w.Size) + " " + w.Digest + " " + Quote(w.Path) }
+
 func writtenOf(line string) Option[wrote] {
-	let parts = strings.SplitN(line, " ", 3)
-	if len(parts) != 3 { return None }
-	let size = strconv.Atoi(parts[0]) catch {
+	let parts = strings.SplitN(line, " ", 6)
+	if len(parts) != 6 || (parts[0] != "new" && parts[0] != "was") || !slices.Contains([]string{aFile, aFolder, aLink, other}, parts[1]) { return None }
+	let perm = strconv.Atoi(parts[2]) catch {
 	case _:
 		return None
 	}
-	let path = quoted(parts[2]) catch {
+	let size = strconv.Atoi(parts[3]) catch {
+	case _:
+		return None
+	}
+	let path = quoted(parts[5]) catch {
 	case jsview.Invalid:
 		return None
 	}
-	Some[wrote]{Value: wrote{Path: path, Size: size, Digest: parts[1]}}
+	Some[wrote]{Value: wrote{Path: path, Kind: parts[1], Perm: perm, Size: size, Digest: parts[4]}}
 }
 
 func quoted(text string) string fails jsview.Invalid { try jsview.Text(try jsview.Parse(text)) }
 
-// strange is what in folder is not what okra wrote there: each path that files
-// does not have, or has otherwise, and each that is gone. "." is the folder
-// itself. None is the proof that okra made the folder and nobody changed it.
-func strange(folder string, files []wrote) []string needs fs.Files | staging.Ground {
-	if staging.Ground.Link(folder) != None || !isFolder(folder) { return []string{"."} }
+// strange is what in folder is not as record has it: each path that record does
+// not have, or has otherwise, and each that is gone. "." is the folder itself.
+// None is the proof that the folder is the one recorded and nobody changed it.
+func strange(folder string, record []wrote) []string needs fs.Files | staging.Ground {
 	let mut wanted = Map[string, wrote]{}
-	let mut folders = Map[string, bool]{}
-	for f in files {
-		wanted[f.Path] = f
-		let mut parent = filepath.Dir(f.Path)
-		for parent != "." && parent != "/" && folders.Get(parent) == None {
-			folders[parent] = true
-			parent = filepath.Dir(parent)
-		}
-	}
+	for w in record { wanted[w.Path] = w }
 	let mut out = []string{}
 	let mut seen = Map[string, bool]{}
-	let mut todo = []string{""}
-	for len(todo) > 0 {
-		let inside = todo[0]
-		todo = todo[1:]
-		let entries = fs.Files.ReadDir(filepath.Join([]string{folder, inside})) catch {
-		case _:
-			out = out.Append(if inside == "" { "." } else { inside })
-			continue
-		}
-		for entry in entries {
-			let path = if inside == "" { entry } else { inside + "/" + entry }
-			let full = filepath.Join([]string{folder, path})
-			if staging.Ground.Link(full) == None && isFolder(full) {
-				if folders.Get(path) == None { out = out.Append(path) } else { todo = todo.Append(path) }
-				continue
-			}
-			match wanted.Get(path) {
-			case Some[wrote] as w:
-				seen[path] = true
-				if !isAs(full, w.Value) { out = out.Append(path) }
-			case None:
-				out = out.Append(path)
-			}
+	for found in scanFor(folder, Some[Map[string, wrote]]{Value: wanted}) {
+		seen[found.Path] = true
+		match wanted.Get(found.Path) {
+		case None:
+			out = out.Append(found.Path)
+		case Some[wrote] as w:
+			if found == w.Value { continue }
+			let kept = wrote{Path: found.Path, Kind: found.Kind, Perm: w.Value.Perm, Size: found.Size, Digest: found.Digest}
+			out = out.Append(if kept == w.Value { found.Path + aMode } else { found.Path })
 		}
 	}
-	for f in files { if seen.Get(f.Path) == None { out = out.Append(f.Path + " (gone)") } }
+	for w in record { if seen.Get(w.Path) == None { out = out.Append(w.Path + " (gone)") } }
 	out
 }
 
-func isAs(path string, w wrote) bool needs fs.Files | staging.Ground {
-	if staging.Ground.Link(path) != None { return false }
-	let info = fs.Files.Lstat(path) catch {
-	case _:
-		return false
+// scan is all that folder holds, itself first, no link followed.
+func scan(folder string) []wrote needs fs.Files | staging.Ground { scanFor(folder, None) }
+
+// scanFor is scan for a comparison with wanted: it opens no folder that wanted
+// does not have, and reads no file that cannot be the one wanted.
+func scanFor(folder string, wanted Option[Map[string, wrote]]) []wrote needs fs.Files | staging.Ground {
+	let mut out = []wrote{}
+	let mut todo = []string{"."}
+	for len(todo) > 0 {
+		let path = todo[len(todo)-1]
+		todo = todo[:len(todo)-1]
+		let full = filepath.Join([]string{folder, path})
+		let expected = match wanted {
+		case None:
+			None
+		case Some[Map[string, wrote]] as w:
+			w.Value.Get(path)
+		}
+		let found = entryAt(full, path, wanted == None, expected)
+		out = out.Append(found)
+		if found.Kind != aFolder || (wanted != None && expected == None) { continue }
+		let entries = fs.Files.ReadDir(full) catch {
+		case _:
+			// Not a folder that okra can say anything about.
+			out[len(out)-1] = wrote{Path: path, Kind: other, Perm: found.Perm, Size: 0, Digest: "-"}
+			continue
+		}
+		for entry in entries { todo = todo.Append(if path == "." { entry } else { path + "/" + entry }) }
 	}
-	if info.Dir || int(info.Size) != w.Size { return false }
-	let text = fs.Files.ReadFile(path) catch {
-	case _:
-		return false
-	}
-	hex.Encode(sha256.Sum(text)) == w.Digest
+	out
 }
 
-func isFolder(path string) bool needs fs.Files {
+func entryAt(full string, path string, always bool, expected Option[wrote]) wrote needs fs.Files | staging.Ground {
+	match staging.Ground.Link(full) {
+	case Some[string] as to:
+		return wrote{Path: path, Kind: aLink, Perm: 0, Size: 0, Digest: digestOf(to.Value)}
+	case None:
+	}
+	let info = fs.Files.Lstat(full) catch {
+	case _:
+		return wrote{Path: path, Kind: other, Perm: 0, Size: 0, Digest: "-"}
+	}
+	if info.Dir { return wrote{Path: path, Kind: aFolder, Perm: info.Perm, Size: 0, Digest: "-"} }
+	let size = int(info.Size)
+	let unread = wrote{Path: path, Kind: other, Perm: info.Perm, Size: size, Digest: "-"}
+	let worth = match expected {
+	case None:
+		always
+	case Some[wrote] as w:
+		w.Value.Kind == aFile && w.Value.Size == size
+	}
+	if !worth { return unread }
+	let text = fs.Files.ReadFile(full) catch {
+	case _:
+		return unread
+	}
+	wrote{Path: path, Kind: aFile, Perm: info.Perm, Size: size, Digest: digestOf(text)}
+}
+
+// permOf is the permission of path, 0 where the host says nothing.
+func permOf(path string) int needs fs.Files {
 	let info = fs.Files.Lstat(path) catch {
 	case _:
-		return false
+		return 0
 	}
-	info.Dir
+	info.Perm
 }
 
 // noteIn is a room with its note.
@@ -487,7 +557,7 @@ type Settled {
 // Landing is a placed skill with where it came from.
 type Landing { Skill Placed, From Origin }
 
-// Altered is somebody's own folder, with what in it okra did not write.
+// Altered is somebody's own folder, with what in it is not as okra's note has it.
 type Altered { Name string, Files []string }
 
 func landingOf(n note) Landing { Landing{Skill: Placed{name: n.Name, hash: n.Hash}, From: n.From} }
@@ -500,21 +570,27 @@ func Settle(dir string) Settled needs fs.Files | fs.Entries | staging.Ground {
 	let all = notes(dir)
 	let mut landed = []Landing{}
 	let mut out = []Gone{}
-	let mut other = []Altered{}
+	let mut changed = []Altered{}
 	let mut back = []noteIn{}
 	for x in all {
 		let n = x.Note
 		let folder = filepath.Join([]string{dir, n.Name})
 		if n.Kind == removing {
 			if here(formerAt(x.Room)) || !here(folder) { out = out.Append(Gone{name: n.Name, was: true}) }
-			if here(formerAt(x.Room)) && here(folder) { other = other.Append(Altered{Name: n.Name, Files: []string{"."}}) }
+			if here(formerAt(x.Room)) && here(folder) { changed = changed.Append(Altered{Name: n.Name, Files: []string{"."}}) }
+			// Killed before anything moved.
+			if !here(formerAt(x.Room)) && here(folder) { changed = changed.Append(Altered{Name: n.Name, Files: strange(folder, n.Was)}) }
 		} else if !here(incomingAt(x.Room)) {
 			if !here(folder) { continue }
 			let files = strange(folder, n.Files)
-			if len(files) == 0 { landed = landed.Append(landingOf(n)) } else { other = other.Append(Altered{Name: n.Name, Files: files}) }
+			if len(files) == 0 {
+				landed = landed.Append(landingOf(n))
+			} else if len(n.Was) == 0 || len(strange(folder, n.Was)) > 0 {
+				changed = changed.Append(Altered{Name: n.Name, Files: files})
+			}
 		} else if here(formerAt(x.Room)) {
 			if here(folder) {
-				other = other.Append(Altered{Name: n.Name, Files: strange(folder, n.Files)})
+				changed = changed.Append(Altered{Name: n.Name, Files: strange(folder, n.Files)})
 				continue
 			}
 			back = back.Append(x)
@@ -523,18 +599,20 @@ func Settle(dir string) Settled needs fs.Files | fs.Entries | staging.Ground {
 			for y in all {
 				if y.Note.Kind == placing && y.Note.Name == n.Name && !here(incomingAt(y.Room)) && len(strange(formerAt(x.Room), y.Note.Files)) == 0 { landed = landed.Append(landingOf(y.Note)) }
 			}
+		} else if len(n.Was) > 0 && here(folder) {
+			// Killed before anything moved: the skill is as the run found it, or his.
+			changed = changed.Append(Altered{Name: n.Name, Files: strange(folder, n.Was)})
 		}
 	}
 	let mut names = []string{}
 	for l in landed { names = names.Append(l.Skill.name) }
-	let mut changed = []Altered{}
-	for c in other {
-		let known = slices.Contains(names, c.Name)
-		if known { continue }
+	let mut altered = []Altered{}
+	for c in changed {
+		if len(c.Files) == 0 || slices.Contains(names, c.Name) { continue }
 		names = names.Append(c.Name)
-		changed = changed.Append(c)
+		altered = altered.Append(c)
 	}
-	Settled{In: landed, Out: out, Altered: changed, back: back}
+	Settled{In: landed, Out: out, Altered: altered, back: back}
 }
 
 // PutBack puts back what s says had only moved out, and gives the names.

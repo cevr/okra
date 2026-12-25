@@ -1,3 +1,4 @@
+import filepath
 import hex
 import sha256
 import slices
@@ -18,15 +19,35 @@ func Hash(files []File) string {
 	"sha256:" + hex.Encode(sha256.Sum(strings.Join(parts, "")))
 }
 
-// wrote is one file okra writes in a skill's folder, as a room's note has it.
-type wrote { Path string, Size int, Digest string }
+let aFile = "file"
+let aFolder = "folder"
+let aLink = "link"
+let other = "other"
 
-// listed is files as the note has them; the last file of a path counts.
-func listed(files []File) []wrote {
+// aMode ends the name of what has its bytes and not its mode.
+let aMode = " (its mode)"
+
+// wrote is one thing in a skill's folder, as a room's note has it: its kind, its
+// permission bits and, for a file, its size and digest. "." is the folder itself.
+type wrote { Path string, Kind string, Perm int, Size int, Digest string }
+
+func digestOf(text string) string { hex.Encode(sha256.Sum(text)) }
+
+// listed is files, and the folders they need, as the note has them once they are
+// written below a folder that okra has just made: perm is what the host gave
+// that one, so a file has the same less the right to pass. The last file of a
+// path counts.
+func listed(files []File, perm int) []wrote {
 	let mut at = Map[string, int]{}
-	let mut out = []wrote{}
+	let mut out = []wrote{wrote{Path: ".", Kind: aFolder, Perm: perm, Size: 0, Digest: "-"}}
 	for f in files {
-		let w = wrote{Path: f.Path, Size: len(f.Content), Digest: hex.Encode(sha256.Sum(f.Content))}
+		let mut parent = filepath.Dir(f.Path)
+		for parent != "." && parent != "/" && at.Get(parent) == None {
+			at[parent] = len(out)
+			out = out.Append(wrote{Path: parent, Kind: aFolder, Perm: perm, Size: 0, Digest: "-"})
+			parent = filepath.Dir(parent)
+		}
+		let w = wrote{Path: f.Path, Kind: aFile, Perm: perm & 0o666, Size: len(f.Content), Digest: digestOf(f.Content)}
 		match at.Get(f.Path) {
 		case Some[int] as i:
 			out[i.Value] = w

@@ -12,6 +12,7 @@ import okraport/skillsh
 import okraport/staging
 import okraport/workdir
 import prompt
+import slices
 import strings
 import tasks
 import term
@@ -184,6 +185,26 @@ func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.D
 		try saveOrFail(skills.DropRefused(try lockOrFail(), name))
 		io.Stdout.Println("  Removed from the lock only: " + skills.Quote(name))
 		return
+	}
+	match skills.OtherSpelling(setup.Dir, name) {
+	case Some[string] as folder:
+		match skills.Get(try lockOrFail(), name) {
+		case None:
+			// What was asked for has another name on the disk.
+			if folder.Value != name {
+				try removeByName(setup, folder.Value)
+				return
+			}
+		case Some[skills.Entry] as e:
+			// The entry is the folder's only if the folder holds what it says.
+			if !isLocked(setup, name, e.Value) {
+				try saveOrFail(skills.LetGo(try lockOrFail(), skills.Altered{Name: name, Files: []string{}}))
+				leftAlone(filepath.Join([]string{setup.Dir, folder.Value}))
+				io.Stdout.Println("  Removed from the lock only: " + skills.Quote(name))
+				return
+			}
+		}
+	case None:
 	}
 	let gone = try skills.Clear(setup.Dir, name)
 	if !skills.Was(gone) { io.Stderr.Eprintln("  Directory already removed, cleaning lock entry") }
@@ -374,7 +395,9 @@ func printJSON(r skills.Report) needs io.Stdout { io.Stdout.Println(skills.Repor
 
 func updateSkills(setup SkillsSetup, c UpdateSkills) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
 	let lock = try lockOrFail()
-	let entries = skills.Entries(lock)
+	let mut others = []string{}
+	for m in misnamed(setup) { others = others.Append(m.Name) }
+	let entries = slices.Filter(skills.Entries(lock), func(n skills.Named) bool { !slices.Contains(others, n.Name) })
 	if len(entries) == 0 {
 		if c.Json {
 			printJSON(skills.BuildReport([]skills.Result{}, c.DryRun))

@@ -906,7 +906,29 @@ const since: Record<string, (at: string, from: string) => void> = {
     symlinkSync(from, at)
   ),
 };
-if (asked("changed-since")) {
+/** Only the mode of something in it, or of the folder itself. */
+const modes: typeof since = {
+  "a file's mode": (at) => chmodSync(join(at, "SKILL.md"), 0o755),
+  "a script's mode": (at) => chmodSync(join(at, "d1/f1"), 0o700),
+  "a folder's mode": (at) => chmodSync(join(at, "d1"), 0o700),
+  "the mode of the folder itself": (at) => chmodSync(at, 0o700),
+};
+const permissions = (at: string) =>
+  existsSync(at)
+    ? ["", ...Object.keys(tree(at))].map((p) => [p, lstatSync(join(at, p)).mode & 0o7777])
+    : [];
+async function changedSince(
+  what: string,
+  changes: typeof since,
+  kinds: (
+    | "add"
+    | "add, the lock saved"
+    | "update"
+    | "update, nothing moved"
+    | "half an update"
+    | "remove"
+  )[],
+) {
   const kept = join(work, "leftover");
   const readOnly = "the list, the lock read-only";
   const nexts: Record<string, (s: string) => string[]> = {
@@ -919,8 +941,33 @@ if (asked("changed-since")) {
     "the same add": () => add(),
     "add, the lock read-only": () => add(),
   };
-  for (const kind of ["add", "update", "half an update", "remove"] as const) {
-    const s = await leftover(kind === "half an update" ? "update" : kind, kept);
+  for (const kind of kinds) {
+    const s = await leftover(
+      kind.includes("update") ? "update" : kind === "remove" ? kind : "add",
+      kept,
+    );
+    const isAdd = kind === "add" || kind === "add, the lock saved";
+    if (kind === "add, the lock saved") {
+      const room = join(
+        kept,
+        ".okra-staging",
+        relative(
+          join(skills, ".okra-staging"),
+          rooms().find((r) => recorded(r) === s)!,
+        ),
+      );
+      const entry = (
+        JSON.parse(readFileSync(join(room, "note"), "utf8").trim().split("\n").at(-1)!) as Lock
+      ).skills[s]!;
+      const lock = JSON.parse(readFileSync(join(kept, ".skill-lock.json"), "utf8")) as Lock;
+      lock.skills[s] = {
+        ...lock.skills.s9!,
+        ...entry,
+        installedAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      };
+      writeFileSync(join(kept, ".skill-lock.json"), JSON.stringify(lock));
+    }
     const good = Object.fromEntries(Object.keys(nexts).map((n) => [n, 0]));
     let byName = 0;
     const from = join(outside, "okra-wrote");
@@ -928,9 +975,14 @@ if (asked("changed-since")) {
       rmSync(skills, { recursive: true, force: true });
       cpSync(kept, skills, { recursive: true, verbatimSymlinks: true });
       rmSync(from, { recursive: true, force: true });
-      sources(kind === "add" || kind === "remove" ? "1" : "2");
+      sources(isAdd || kind === "remove" ? "1" : "2");
       const at = join(skills, s);
       cpSync(sourceOf(s), from, { recursive: true });
+      if (kind === "update, nothing moved") {
+        const room = rooms().find((r) => recorded(r) === s && has(r, "old"))!;
+        renameSync(at, join(room, "new"));
+        renameSync(join(room, "old"), at);
+      }
       if (kind === "half an update")
         renameSync(
           at,
@@ -943,13 +995,13 @@ if (asked("changed-since")) {
       change?.(at, from);
       return at;
     };
-    for (const change of Object.values(since)) {
+    for (const change of Object.values(changes)) {
       for (const [next, args] of Object.entries(nexts)) {
         const at = set(change);
         const lock = join(skills, ".skill-lock.json");
         const tied = next.endsWith("read-only");
         if (tied) chmodSync(lock, 0o400);
-        const look = () => JSON.stringify([things(outside), things(at)]);
+        const look = () => JSON.stringify([things(outside), things(at), permissions(at)]);
         const [was, whole] = [look(), JSON.stringify(things(skills))];
         const done = okra(...args(s));
         const left = look() === was;
@@ -958,7 +1010,7 @@ if (asked("changed-since")) {
           if (
             left &&
             done.status === exit &&
-            ((next !== readOnly && kind === "add") || JSON.stringify(things(skills)) === whole)
+            ((next !== readOnly && isAdd) || JSON.stringify(things(skills)) === whole)
           )
             good[next]!++;
           continue;
@@ -990,17 +1042,29 @@ if (asked("changed-since")) {
     chmodSync(join(skills, ".skill-lock.json"), 0o400);
     const whole = JSON.stringify(things(skills));
     const still = okra("skills").status === 0 && JSON.stringify(things(skills)) === whole;
-    report(`${kind} killed: the list with the lock read-only changes nothing`, still ? 1 : 0, 1);
-    const of = Object.keys(since).length;
-    for (const [next, n] of Object.entries(good))
-      report(`${kind} killed, the folder changed since: left by ${next}`, n, of);
     report(
-      `${kind} killed, the folder changed since: remove NAME takes it and says so`,
-      byName,
-      of,
+      `${kind} killed${changes === since ? "" : ", for modes"}: the list with the lock read-only changes nothing`,
+      still ? 1 : 0,
+      1,
     );
+    const of = Object.keys(changes).length;
+    for (const [next, n] of Object.entries(good))
+      report(`${kind} killed, ${what} since: left by ${next}`, n, of);
+    report(`${kind} killed, ${what} since: remove NAME takes it and says so`, byName, of);
   }
 }
+
+if (asked("changed-since"))
+  await changedSince("the folder changed", since, ["add", "update", "half an update", "remove"]);
+if (asked("modes"))
+  await changedSince("a mode changed", modes, [
+    "add",
+    "add, the lock saved",
+    "update",
+    "update, nothing moved",
+    "half an update",
+    "remove",
+  ]);
 
 if (asked("names")) {
   const kept = join(work, "leftover");
