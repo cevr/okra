@@ -114,7 +114,15 @@ packed tarball and runs it.
   reference's recursive remove follows a link on the way to its path. The looks
   and the removal are separate host calls, so a program of the owner's that swaps
   a folder for a link between them is not caught. Guards: the law in `ergo/tree`,
-  `parity/removals.ts` (no other code calls a remove), `parity/interrupted.ts`.
+  `parity/removals.ts` (the compiler says what each call resolves to, and no other
+  code removes, replaces a file or starts an unjudged program),
+  `parity/interrupted.ts`.
+  **Open:** a file that somebody writes into a folder in the moment okra replaces or
+  removes it can be lost, and the swap above is not caught. `ergo/aside` removes by
+  the opened folder and loses neither, proved over a disk in memory; it is not wired
+  in, because Ergo's std cannot rename, or open and look without following a link,
+  below an opened folder (`ergo/lack`, `ergo/GAPS.md` 15). Red until then, and in no
+  CI step: `parity/interrupted.ts --case=race`, `parity/removals.ts --by-descriptor`.
 - Keys, tasks and settings are written to a temporary file beside the old one and
   renamed over it (std `fs.Writes`), the skills lock and the repo index to one in
   staging; the reference writes in place. So a
@@ -176,21 +184,30 @@ packed tarball and runs it.
   - `skills update` and `okra skills` act on no such folder and print what the
     reference prints: the list counts them as unmanaged.
     Guard: `parity/interrupted.ts --case=hand-made`.
-- A room's note has each file okra is about to write, with its size and SHA-256
-  digest, and is written before them. After a kill a folder is okra's only if it
-  holds just those files. With one more, one less, other bytes, an empty folder
-  more or a link for any of it, it is somebody's own: it stays, the lock lets go of
+- A room's note has each file and folder okra is about to write, with its mode and,
+  for a file, its size and SHA-256 digest, and is written before them; of a skill it
+  is about to replace or remove it has the same. After a kill a folder is okra's
+  only if it holds just what the note has. With one more, one less, other bytes,
+  another mode, an empty folder more or a link for any of it, it is somebody's own: it stays, the lock lets go of
   the name if it had it, and the command says `Left alone: PATH (changed since an
   interrupted run; not as okra wrote it: FILES; ...)`. The same holds for a folder
   made where a killed update or removal had taken the skill out. The reference has
   no such record. Where the lock cannot be written, `okra skills` leaves the
-  leftover as it is. Guard: `parity/interrupted.ts --case=changed-since`.
+  leftover as it is. The lock has the reference's form, with a hash of the files and
+  no modes: so once a run has ended whole, a mode alone is no change to it, as in the
+  reference. Guards: `parity/interrupted.ts --case=changed-since` and `--case=modes`.
 - A skill's name is one entry of the skills folder: not empty, `.` or `..`, with no
   `/` or NUL, of at most 255 bytes, and not `.skill-lock.json` or `.okra-staging*`.
   An entry of the lock or a record with another name is refused by name, stays where
   it is, and nothing is done on its word; the status is 0. `skills remove NAME` takes
   such an entry out of the lock and touches no folder. The reference acts on the
   path such a name leads to. Guard: `parity/interrupted.ts --case=names`.
+- A disk may find one folder by several names, by case or by Unicode form. An entry
+  of the lock whose folder has another spelling on the disk is refused by name, and
+  no add, update or removal by PATH changes the folder through it, whatever its hash.
+  `skills remove NAME` takes such an entry out of the lock, and the folder too if it
+  holds just what the entry's hash says; a name in no lock means the folder that the
+  disk finds. The reference changes the folder. Guard: `parity/spelling.ts`.
 - When the lock file cannot be written, the install or removal is taken back, so
   the folder and the lock agree; the reference leaves them apart.
 - One okra at a time changes the skills folder (a kernel lock on the folder,

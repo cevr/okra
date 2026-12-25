@@ -1,0 +1,344 @@
+import slices
+import strconv
+import strings
+import sync
+
+// Memory is Folders with no disk, and with somebody else at work in it: before
+// call number When of okra's he does Act. A call past Dead does nothing, as if
+// okra had been killed there.
+type Memory { state sync.Ref[state] } implements Folders
+
+type node { Kind Kind, Perm int, Dev int, Text string, To int, Kids Map[string, int], Gone bool }
+
+type Plan { Act string, When int, Dead int }
+
+type state { Nodes []node, Calls []string, Plan Plan, Did bool }
+
+func NewMemory(plan Plan) Memory { Memory{state: sync.NewRef(state{Nodes: []node{folderNode(493)}, Calls: []string{}, Plan: plan, Did: false})} }
+
+func folderNode(perm int) node { node{Kind: Folder, Perm: perm, Dev: 1, Text: "", To: 0, Kids: Map[string, int]{}, Gone: false} }
+
+func fileNode(text string) node { node{Kind: File, Perm: 420, Dev: 1, Text: text, To: 0, Kids: Map[string, int]{}, Gone: false} }
+
+// ---- the tree, without a call counted
+
+func added(m Memory, at int, name string, n node) int {
+	let mut s = m.state.Get()
+	if s.Nodes[at].Gone { return 0 }
+	let id = len(s.Nodes)
+	s.Nodes = s.Nodes.Append(n)
+	s.Nodes[at].Kids[name] = id
+	m.state.Set(s)
+	id
+}
+
+func dropped(m Memory, at int, name string) {
+	let mut s = m.state.Get()
+	let mut kids = Map[string, int]{}
+	for k, v in s.Nodes[at].Kids { if k != name { kids[k] = v } }
+	s.Nodes[at].Kids = kids
+	m.state.Set(s)
+}
+
+func kid(m Memory, at int, name string) int {
+	match m.state.Get().Nodes[at].Kids.Get(name) {
+	case None:
+		0
+	case Some[int] as id:
+		id.Value
+	}
+}
+
+func written(m Memory, id int, text string) {
+	let mut s = m.state.Get()
+	s.Nodes[id].Text = text
+	m.state.Set(s)
+}
+
+func permitted(m Memory, id int, perm int) {
+	let mut s = m.state.Get()
+	s.Nodes[id].Perm = perm
+	m.state.Set(s)
+}
+
+// ---- a call of okra's
+
+func called(m Memory, what string) fails Refused {
+	let mut s = m.state.Get()
+	if s.Plan.Dead > 0 && len(s.Calls) >= s.Plan.Dead { return Refused{Name: what, Reason: "killed"} }
+	s.Calls = s.Calls.Append(what)
+	let now = s.Plan.Act != "" && len(s.Calls) == s.Plan.When
+	m.state.Set(s)
+	if now {
+		let did = act(m, s.Plan.Act)
+		let mut after = m.state.Get()
+		after.Did = did
+		m.state.Set(after)
+	}
+}
+
+func entryOf(m Memory, id int) Entry {
+	let n = m.state.Get().Nodes[id]
+	Entry{Kind: n.Kind, Perm: n.Perm, Size: len(n.Text), Dev: n.Dev, Ino: id}
+}
+
+func found(m Memory, at Held, name string) int fails Absent {
+	let id = kid(m, at.Number, name)
+	if id == 0 { return Absent{Name: name} }
+	id
+}
+
+func OpenFolder(m Memory, _ string) Held fails Absent | Refused {
+	try called(m, "open")
+	Held{Number: 0}
+}
+
+func Open(m Memory, at Held, name string) Held fails Absent | Refused {
+	try called(m, "open "+name)
+	let id = try found(m, at, name)
+	if entryOf(m, id).Kind != Folder { return Refused{Name: name, Reason: "not a directory"} }
+	Held{Number: id}
+}
+
+func Self(m Memory, of Held) Entry fails Refused {
+	try called(m, "self")
+	entryOf(m, of.Number)
+}
+
+func Entry(m Memory, at Held, name string) Entry fails Absent | Refused {
+	try called(m, "entry "+name)
+	entryOf(m, try found(m, at, name))
+}
+
+func Names(m Memory, at Held) []string fails Refused {
+	try called(m, "names")
+	let mut out = []string{}
+	for k, _ in m.state.Get().Nodes[at.Number].Kids { out = out.Append(k) }
+	slices.Sorted(slices.Values(out))
+}
+
+func Read(m Memory, at Held, name string) string fails Absent | Refused {
+	try called(m, "read "+name)
+	let id = try found(m, at, name)
+	if entryOf(m, id).Kind != File { return Refused{Name: name, Reason: "not a file"} }
+	m.state.Get().Nodes[id].Text
+}
+
+func Move(m Memory, at Held, name string, to Held, under string) fails Absent | Taken | Refused {
+	try called(m, "move "+name)
+	let id = try found(m, at, name)
+	if kid(m, to.Number, under) != 0 { return Taken{Name: under} }
+	let mut s = m.state.Get()
+	if s.Nodes[to.Number].Gone { return Refused{Name: under, Reason: "no such file or directory"} }
+	s.Nodes[to.Number].Kids[under] = id
+	m.state.Set(s)
+	dropped(m, at.Number, name)
+}
+
+func Remove(m Memory, at Held, name string) fails Absent | Refused {
+	try called(m, "remove "+name)
+	if entryOf(m, try found(m, at, name)).Kind == Folder { return Refused{Name: name, Reason: "is a directory"} }
+	unlinked(m, at.Number, name)
+}
+
+func RemoveFolder(m Memory, at Held, name string) fails Absent | Refused {
+	try called(m, "rmdir "+name)
+	let id = try found(m, at, name)
+	if entryOf(m, id).Kind != Folder { return Refused{Name: name, Reason: "not a directory"} }
+	if len(m.state.Get().Nodes[id].Kids) > 0 { return Refused{Name: name, Reason: "directory not empty"} }
+	unlinked(m, at.Number, name)
+}
+
+func unlinked(m Memory, at int, name string) {
+	let mut s = m.state.Get()
+	s.Nodes[kid(m, at, name)].Gone = true
+	m.state.Set(s)
+	dropped(m, at, name)
+}
+
+func Make(m Memory, at Held, name string, perm int) fails Taken | Refused {
+	try called(m, "make "+name)
+	if kid(m, at.Number, name) != 0 { return Taken{Name: name} }
+	if added(m, at.Number, name, folderNode(perm)) == 0 { return Refused{Name: name, Reason: "no such file or directory"} }
+}
+
+// ---- the owner
+
+// The skill of the laws is skills/s, with a file, a folder and an empty folder in
+// it; the owner has the folders open, and the file f. docs is a folder of his.
+type numbers { Skills int, Room int, Top int, Sub int, Deep int, Docs int }
+
+let its = numbers{Skills: 1, Room: 2, Top: 3, Sub: 4, Deep: 5, Docs: 6}
+
+func planted(plan Plan) Memory {
+	let m = NewMemory(plan)
+	let _ = added(m, 0, "skills", folderNode(493))
+	let _ = added(m, its.Skills, ".room", folderNode(448))
+	let _ = added(m, its.Skills, "s", folderNode(493))
+	let _ = added(m, its.Top, "d", folderNode(493))
+	let _ = added(m, its.Sub, "deep", folderNode(493))
+	let _ = added(m, 0, "docs", folderNode(493))
+	let _ = added(m, its.Docs, "letter", fileNode("his letter"))
+	let _ = added(m, its.Top, "SKILL.md", fileNode("okra 1"))
+	let _ = added(m, its.Sub, "f", fileNode("okra 2"))
+	let _ = added(m, its.Top, "empty", folderNode(493))
+	m
+}
+
+let acts = []string{"a file more", "a file more below", "a file more in a new folder", "a write to an open file", "a file saved anew", "a file by the folder's name", "the folder made again", "a folder swapped for a link", "the folder swapped for a link", "a file in a folder's place", "a mode", "a file moved out", "another disk"}
+
+// act does it, and says whether it could.
+func act(m Memory, what string) bool {
+	match what {
+	case "a file more":
+		added(m, its.Top, "mine", fileNode("his")) != 0
+	case "a file more below":
+		added(m, its.Deep, "mine", fileNode("his")) != 0
+	case "a file more in a new folder":
+		let at = added(m, its.Sub, "new", folderNode(493))
+		at != 0 && added(m, at, "mine", fileNode("his")) != 0
+	case "a write to an open file":
+		written(m, 9, "his")
+		true
+	case "a file saved anew":
+		added(m, its.Top, "SKILL.md", fileNode("his")) != 0
+	case "a file by the folder's name":
+		let at = kid(m, its.Skills, "s")
+		at != 0 && added(m, at, "mine", fileNode("his")) != 0
+	case "the folder made again":
+		if kid(m, its.Skills, "s") != 0 { return false }
+		added(m, added(m, its.Skills, "s", folderNode(493)), "mine", fileNode("his")) != 0
+	case "a folder swapped for a link":
+		if kid(m, its.Top, "d") == 0 { return false }
+		dropped(m, its.Top, "d")
+		added(m, its.Top, "d", node{Kind: Link, Perm: 0, Dev: 1, Text: "", To: its.Docs, Kids: Map[string, int]{}, Gone: false}) != 0
+	case "the folder swapped for a link":
+		if kid(m, its.Room, old) == 0 { return false }
+		dropped(m, its.Room, old)
+		added(m, its.Room, old, node{Kind: Link, Perm: 0, Dev: 1, Text: "", To: its.Docs, Kids: Map[string, int]{}, Gone: false}) != 0
+	case "a file in a folder's place":
+		if kid(m, its.Top, "empty") == 0 { return false }
+		dropped(m, its.Top, "empty")
+		added(m, its.Top, "empty", fileNode("his")) != 0
+	case "a mode":
+		permitted(m, 8, 493)
+		true
+	case "a file moved out":
+		if kid(m, its.Top, "SKILL.md") == 0 { return false }
+		dropped(m, its.Top, "SKILL.md")
+		added(m, its.Docs, "taken", fileNode("his")) != 0
+	case _:
+		let mut s = m.state.Get()
+		if s.Nodes[its.Deep].Gone { return false }
+		s.Nodes[its.Deep].Dev = 2
+		m.state.Set(s)
+		added(m, its.Deep, "mine", fileNode("his")) != 0
+	}
+}
+
+// texts is the text of every file that a walk from the top finds, and where; no
+// link is followed, and nothing in okra's room counts.
+func texts(m Memory) []string {
+	let nodes = m.state.Get().Nodes
+	let mut out = []string{}
+	let mut todo = []int{0}
+	for len(todo) > 0 {
+		let n = nodes[todo[0]]
+		todo = todo[1:]
+		for k, id in n.Kids {
+			if k == ".room" { continue }
+			if nodes[id].Kind == File { out = out.Append(nodes[id].Text) } else { todo = todo.Append(id) }
+		}
+	}
+	slices.Sorted(slices.Values(out))
+}
+
+let skills = Held{Number: 1}
+let room = Held{Number: 2}
+
+// removed is okra taking the skill s away; first is whether it is still in place.
+func removed(m Memory, record []Part, first bool) Outcome {
+	with context { Folders: m } {
+		if first {
+			let _ = Aside(skills, "s", room) catch {
+			case _:
+				return Kept{As: "s", Changed: []string{}}
+			}
+		}
+		Finish(skills, "s", room, record)
+	}
+}
+
+func recorded() []Part { with context { Folders: planted(Plan{Act: "", When: 0, Dead: 0}) } { Record(skills, "s") } }
+
+func callsOf(m Memory) int { len(m.state.Get().Calls) }
+
+// lastWord is whether he wrote in the file f once okra had read it for the last
+// time and went on to remove it: no order of calls can know of that.
+func lastWord(m Memory, record []Part, when int) bool {
+	for i, p in record { if p.Path == "d/f" { return slices.Contains(m.state.Get().Calls[:when], "remove "+strconv.Itoa(i)) } }
+	false
+}
+
+// Without anybody else, the whole folder goes and nothing of okra's is left.
+test TheRecordedFolderGoes {
+	let m = planted(Plan{Act: "", When: 0, Dead: 0})
+	assert removed(m, recorded(), true) == Removed
+	assert texts(m) == []string{"his letter"}
+	assert kid(m, its.Skills, "s") == 0
+	assert len(m.state.Get().Nodes[its.Room].Kids) == 0
+}
+
+// Whatever he does, at whichever call of okra's, what he wrote is there after it.
+test NothingOfHisIsLost {
+	let record = recorded()
+	let quiet = planted(Plan{Act: "", When: 0, Dead: 0})
+	let _ = removed(quiet, record, true)
+	let mut tried = 0
+	let mut lost = []string{}
+	for a in acts {
+		for when in 1..callsOf(quiet)+1 {
+			let m = planted(Plan{Act: a, When: when, Dead: 0})
+			let how = removed(m, record, true)
+			if !m.state.Get().Did { continue }
+			tried = tried + 1
+			let after = texts(m)
+			let bytes = a == "a mode" || strings.HasSuffix(a, "swapped for a link") || slices.Contains(after, "his")
+			let last = a == "a write to an open file" && lastWord(m, record, when)
+			if (!bytes && !last) || !slices.Contains(after, "his letter") { lost = lost.Append(a + " at " + strconv.Itoa(when) + " " + m.state.Get().Calls[when-1]) }
+			match how {
+			case Kept as k:
+				if k.As != "" && kid(m, its.Skills, k.As) == 0 { lost = lost.Append(a + ": not where okra says, " + k.As) }
+			case Removed:
+			}
+		}
+	}
+	assert lost == []string{}
+	assert tried > 300
+}
+
+// Killed at any call and run again: all of okra's goes, and none of his that he
+// wrote in between.
+test AKilledRemovalIsFinished {
+	let record = recorded()
+	let quiet = planted(Plan{Act: "", When: 0, Dead: 0})
+	let _ = removed(quiet, record, true)
+	let mut wrong = []string{}
+	for dead in 1..callsOf(quiet)+1 {
+		for a in []string{"", "a file more", "a file more below", "a write to an open file", "a file by the folder's name", "the folder made again"} {
+			let m = planted(Plan{Act: "", When: 0, Dead: dead})
+			let _ = removed(m, record, true)
+			let first = kid(m, its.Room, old) == 0 && kid(m, its.Room, bin) == 0 && kid(m, its.Skills, "s") != 0
+			let mut s = m.state.Get()
+			s.Plan = Plan{Act: "", When: 0, Dead: 0}
+			m.state.Set(s)
+			let gone = m.state.Get().Nodes[9].Gone
+			let did = a != "" && act(m, a)
+			let how = removed(m, record, first)
+			let after = texts(m)
+			if a == "" && (how != Removed || after != []string{"his letter"} || len(m.state.Get().Nodes[its.Room].Kids) > 0) { wrong = wrong.Append("left at " + strconv.Itoa(dead)) }
+			if did && !gone && !slices.Contains(after, "his") { wrong = wrong.Append(a + " after a kill at " + strconv.Itoa(dead)) }
+		}
+	}
+	assert wrong == []string{}
+}

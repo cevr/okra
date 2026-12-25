@@ -182,8 +182,11 @@ function facts(): Facts[] {
     const got = readdirSync(work)
       .filter((f) => f.endsWith(".json") && f !== "pack.json")
       .map((f) => JSON.parse(readFileSync(join(work, f), "utf8")) as Facts);
-    if (lint.exitCode !== 0 || got.some((f) => !f.checked))
-      throw new Error(`the port does not check: ${lint.stdout}${lint.stderr}`);
+    // What the compiler refuses it still resolves as far as it can: that is judged too.
+    if (lint.exitCode !== 0)
+      for (const line of `${lint.stdout}${lint.stderr}`.split("\n"))
+        if (line && !line.endsWith(": no diagnostics")) found.add(line);
+    if (got.length === 0) throw new Error("the compiler gave no facts");
     return got;
   } finally {
     rmSync(work, { recursive: true, force: true });

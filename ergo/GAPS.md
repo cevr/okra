@@ -66,3 +66,5 @@ Toolchain: origin/main a866168bdf (every entry checked on it unless it says othe
     ```
 
     It was still in `okraport/keyfile` when stopped, after 14 to 15 minutes, on both. On 5b4af7e2ab, at a load of 20 to 65, `disk` (six laws of std's `fs.Writes`, 100 cases each) took 470 s and `localzone` 123 s. `ergo test` passes the same tests, in every package.
+
+15. **A folder held open cannot be emptied safely.** Checked on the compiler in `ergo-toolchain.json`. `fs.HostRoot` keeps every step inside its folder, but its `Remove` follows a link on the way (`ergo run lack/follows` prints `files left in his folder: 0`), and it has no `OpenRoot`, `ReadEntry` or `Rename` (`ergo check lack/lacks` prints the three refusals). A program that removes a folder somebody else may change needs, below an opened folder and on one name with no link followed: open a folder in it, the entry with its identity and mode, a file's text, a rename that replaces nothing, a remove of a file and one of an empty folder, and a new folder. `ergo/aside` is written against just those.

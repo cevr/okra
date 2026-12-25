@@ -1066,6 +1066,137 @@ if (asked("modes"))
     "remove",
   ]);
 
+/** Somebody writes while okra works, with --case=race alone: in no other run. It is
+ * red until okra removes by the opened folder (ergo/aside), for which Ergo's std
+ * lacks the calls (ergo/lack). */
+if (only === "race") {
+  const tries = Number(arg("tries") ?? 200);
+  const kept = join(work, "leftover");
+  const s = await leftover("add", kept);
+  const whole = join(work, "whole");
+  fresh();
+  sources("1");
+  okra(...add());
+  cpSync(skills, whole, { recursive: true });
+  const lock = join(skills, ".skill-lock.json");
+  const remove = ["skills", "remove", sourceOf(s)];
+  const races: [what: string, from: string, args: string[], tied?: boolean][] = [
+    ["update --force after a killed add", kept, ["skills", "update", "--force"]],
+    ["remove SRC after a killed add", kept, remove],
+    ["update after a killed add", kept, ["skills", "update"]],
+    ["update of whole skills", whole, ["skills", "update"]],
+    ["update --force of whole skills", whole, ["skills", "update", "--force"]],
+    ["remove SRC of a whole skill", whole, remove],
+    ["add with the lock read-only", "", add(), true],
+  ];
+  for (const [what, from, args, tied] of races) {
+    const set = () => {
+      rmSync(skills, { recursive: true, force: true });
+      if (from) {
+        cpSync(from, skills, { recursive: true, verbatimSymlinks: true });
+        sources("2");
+        return;
+      }
+      sources("1");
+      okra("skills", "add", sourceOf("s9"));
+      chmodSync(lock, 0o400);
+    };
+    set();
+    const begun = performance.now();
+    okra(...args);
+    const length = performance.now() - begun;
+    for (const when of tied
+      ? ["at a random moment"]
+      : ["at a random moment", "just after the lock is saved"]) {
+      let wrote = 0;
+      let left = 0;
+      for (let i = 0; i < tries * 3 && wrote < tries; i++) {
+        set();
+        const ino = lstatSync(lock).ino;
+        const at = join(skills, s, "mine.md");
+        const child = spawn(binary, args, { env, cwd: home, stdio: "ignore" });
+        const ended = new Promise((done) => child.once("close", done));
+        const until = performance.now() + (when.startsWith("just") ? 5000 : random() * length);
+        while (performance.now() < until)
+          if (when.startsWith("just") && lstatSync(lock, { throwIfNoEntry: false })?.ino !== ino)
+            break;
+        try {
+          writeFileSync(at, "mine");
+          wrote++;
+        } catch {
+          await ended;
+          continue;
+        }
+        await ended;
+        if (Object.values(tree(skills)).some((t) => t.includes("mine"))) left++;
+      }
+      report(`${what}: a file written ${when} is not lost`, left, wrote);
+    }
+  }
+  // Somebody makes the folder okra is removing a link to his own.
+  const swaps: [what: string, area: string, set: () => void, args: string[]][] = [
+    [
+      "remove NAME",
+      join(skills, ".okra-staging"),
+      () => {
+        rmSync(skills, { recursive: true, force: true });
+        cpSync(whole, skills, { recursive: true });
+        for (let k = 0; k < 300; k++) put(join(skills, s, `d${k % 3}/more${k}`), "x");
+      },
+      ["skills", "remove", s],
+    ],
+    [
+      "repo clean --all",
+      join(cache, ".okra-staging"),
+      () => {
+        fresh();
+        const big = join(cache, checkouts(1)[0]!.name);
+        for (let k = 0; k < 300; k++) put(join(big, `d${k % 3}/more${k}`), "x");
+      },
+      ["repo", "clean", "--all", "--yes"],
+    ],
+  ];
+  for (const [what, area, set, args] of swaps) {
+    let swapped = 0;
+    let safe = 0;
+    for (let i = 0; i < tries * 3 && swapped < tries; i++) {
+      set();
+      const docs = join(outside, "docs");
+      for (const e of [docs, join(outside, "swapped")]) rmSync(e, { recursive: true, force: true });
+      for (let k = 0; k < 300; k++) put(join(docs, `more${k}`), "mine");
+      const was = JSON.stringify(things(docs));
+      const before = swapped;
+      const child = spawn(binary, args, { env, cwd: home, stdio: "ignore" });
+      const ended = new Promise((done) => child.once("close", done));
+      const until = performance.now() + 3000;
+      while (performance.now() < until) {
+        let at: string | undefined;
+        try {
+          at = [".", "old"]
+            .flatMap((e) => list(area).map((room) => join(area, room, e, "d1")))
+            .find((e) => existsSync(e));
+        } catch {
+          /* okra took the area away */
+        }
+        if (!at) continue;
+        const pause = performance.now() + random() * 25;
+        while (performance.now() < pause);
+        try {
+          renameSync(at, join(outside, "swapped"));
+          symlinkSync(docs, at);
+          swapped++;
+        } catch {
+          /* okra was first */
+        }
+        break;
+      }
+      await ended;
+      if (swapped > before && JSON.stringify(things(docs)) === was) safe++;
+    }
+    report(`${what}: what a folder swapped for a link leads to is not lost`, safe, swapped);
+  }
+}
+
 if (asked("names")) {
   const kept = join(work, "leftover");
   const s = await leftover("add", kept);

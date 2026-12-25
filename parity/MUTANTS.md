@@ -93,6 +93,14 @@ Each names the line of `parity/interrupted.ts` that must fail, or the law of a p
 - `record-behind-a-link`: a record that is a link to other text is read.
 - `record-may-name-any-path`, `lock-may-name-any-path`: a name such as `..` or `mine/deep` in a record or the lock is acted on.
 - `refused-room-swept`: the room of a refused record is removed.
+- `mode-not-compared`, `folder-mode-not-recorded`: a folder with only a mode changed since a killed run counts as okra's.
+- `before-the-move-not-compared`: the same, for a run killed before it had moved the skill out.
+- `update-by-another-spelling`, `place-by-another-spelling`, `remove-by-another-spelling-unproved`: a lock entry acts on a folder that the disk only takes for its own (`parity/spelling.ts`).
+- `spelling-not-named`: such an entry is passed over in silence.
+- `new-things-not-seen`, `bin-not-read-again`, `taken-name-ends-it`, `bin-not-put-back`: a removal by opened folder loses what somebody wrote meanwhile (tests in `ergo/aside`).
+- `stopped-removal-forgotten`: a removal killed half-way leaves okra's own files for good (the same).
+
+`bun parity/removals-mutants.ts` adds sixteen hidden removals to one copy of the port (a call on two lines, a renamed capability, the host's own function, a removal used as a value, an opened folder's, a rename, a file written over, `rm` by path, by variable, by a shell and by `env`, `cp`, `git clean`, Go code, a judged call changed, a row with no call): the check must name each at its place.
 
 ## SHIP: the package launcher (`bun parity/launcher.ts --mutants`; no earlier probe ran the package layout)
 

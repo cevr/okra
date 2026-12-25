@@ -13,7 +13,8 @@ const only = process.argv
   .split(",");
 /**
  * guard is the case of interrupted.ts, and fails is the line of it that must fail;
- * or guard is "test PACKAGE" for a law of a package, or "removals" for that check.
+ * or guard is "test PACKAGE" for a law of a package, "removals" for that check, or
+ * "spelling" for a case of spelling.ts.
  */
 type Mutant = {
   name: string;
@@ -251,31 +252,31 @@ const mutants: Mutant[] = [
   {
     name: "record-not-compared",
     file: "skills/folder.ergo",
-    from: "if len(files) == 0 { landed = landed",
-    to: "if len(files) >= 0 { landed = landed",
+    from: "if len(files) == 0 {\n\t\t\t\tlanded = landed",
+    to: "if len(files) >= 0 {\n\t\t\t\tlanded = landed",
     guard: "changed-since",
     fails: "add killed, the folder changed since: left by update --force",
   },
   {
     name: "digest-not-compared",
     file: "skills/folder.ergo",
-    from: "hex.Encode(sha256.Sum(text)) == w.Digest",
-    to: "hex.Encode(sha256.Sum(text)) == w.Digest || true",
+    from: "if found == w.Value { continue }",
+    to: "if found.Kind == w.Value.Kind && found.Size == w.Value.Size && found.Perm == w.Value.Perm { continue }",
     guard: "changed-since",
     fails: "add killed, the folder changed since: left by the list",
   },
   {
     name: "more-files-pass",
     file: "skills/folder.ergo",
-    from: "\t\t\tcase None:\n\t\t\t\tout = out.Append(path)\n",
-    to: "\t\t\tcase None:\n",
+    from: "\t\tcase None:\n\t\t\tout = out.Append(found.Path)\n",
+    to: "\t\tcase None:\n",
     guard: "changed-since",
     fails: "add killed, the folder changed since: left by the list",
   },
   {
     name: "lock-keeps-a-changed-skill",
     file: "cli/skills_turn.ergo",
-    from: "\t\t\t\tlock = skills.LetGo(lock, c)\n",
+    from: "\t\t\tlock = skills.LetGo(lock, c)\n",
     to: "",
     guard: "changed-since",
     fails: "update killed, the folder changed since: left by update --force",
@@ -283,8 +284,8 @@ const mutants: Mutant[] = [
   {
     name: "half-removal-not-named",
     file: "skills/folder.ergo",
-    from: "if here(formerAt(x.Room)) && here(folder) { other",
-    to: "if here(formerAt(x.Room)) && !here(folder) { other",
+    from: "if here(formerAt(x.Room)) && here(folder) { changed",
+    to: "if here(formerAt(x.Room)) && !here(folder) { changed",
     guard: "changed-since",
     fails: "remove killed, the folder changed since: left by the list",
   },
@@ -336,6 +337,102 @@ const mutants: Mutant[] = [
     guard: "names",
     fails: "a record with no skill's name is refused by update",
   },
+  {
+    name: "mode-not-compared",
+    file: "skills/folder.ergo",
+    from: "if found == w.Value { continue }",
+    to: "if (wrote{Path: found.Path, Kind: found.Kind, Perm: w.Value.Perm, Size: found.Size, Digest: found.Digest}) == w.Value { continue }",
+    guard: "modes",
+    fails: "add killed, a mode changed since: left by remove PATH",
+  },
+  {
+    name: "folder-mode-not-recorded",
+    file: "skills/folder.ergo",
+    from: "if info.Dir { return wrote{Path: path, Kind: aFolder, Perm: info.Perm,",
+    to: "if info.Dir { return wrote{Path: path, Kind: aFolder, Perm: match expected { case None: info.Perm case Some[wrote] as w: w.Value.Perm },",
+    guard: "modes",
+    fails: "add killed, a mode changed since: left by update --force",
+  },
+  {
+    name: "before-the-move-not-compared",
+    file: "skills/folder.ergo",
+    from: "changed = changed.Append(Altered{Name: n.Name, Files: strange(folder, n.Was)})\n\t\t}\n\t}",
+    to: "changed = changed.Append(Altered{Name: n.Name, Files: []string{}})\n\t\t}\n\t}",
+    guard: "modes",
+    fails: "update, nothing moved killed, a mode changed since: left by update --force",
+  },
+  {
+    name: "update-by-another-spelling",
+    file: "cli/skills.ergo",
+    from: "!slices.Contains(others, n.Name)",
+    to: "true || !slices.Contains(others, n.Name)",
+    guard: "spelling",
+    fails: "his folder stays, the entry is refused by update --force",
+  },
+  {
+    name: "place-by-another-spelling",
+    file: "skills/folder.ergo",
+    from: "\tmatch OtherSpelling(dir, name) {\n\tcase Some[string] as other:\n\t\treturn",
+    to: '\tmatch OtherSpelling(dir, ".") {\n\tcase Some[string] as other:\n\t\treturn',
+    guard: "spelling",
+    fails: "his folder stays, the entry is refused by add",
+  },
+  {
+    name: "spelling-not-named",
+    file: "cli/skills_turn.ergo",
+    from: "\tfor m in misnamed(setup) { io.Stderr",
+    to: "\tfor m in misnamed(setup)[:0] { io.Stderr",
+    guard: "spelling",
+    fails: "his folder stays, the entry is refused by the list",
+  },
+  {
+    name: "remove-by-another-spelling-unproved",
+    file: "cli/skills.ergo",
+    from: "if !isLocked(setup, name, e.Value) {",
+    to: "if false && !isLocked(setup, name, e.Value) {",
+    guard: "spelling",
+    fails: "remove NAME takes the folder only if the lock proves it",
+  },
+  {
+    name: "new-things-not-seen",
+    file: "aside/aside.ergo",
+    from: "\tif len(changed) > 0 {\n",
+    to: "\tif len(changed) > len(found) {\n",
+    guard: "test aside",
+    fails: "NothingOfHisIsLost",
+  },
+  {
+    name: "bin-not-read-again",
+    file: "aside/aside.ergo",
+    from: "\t\tif !isAs(trash, strconv.Itoa(i), p) { return p.Path }\n\t\tFolders.Remove(trash",
+    to: "\t\tFolders.Remove(trash",
+    guard: "test aside",
+    fails: "NothingOfHisIsLost",
+  },
+  {
+    name: "taken-name-ends-it",
+    file: "aside/aside.ergo",
+    from: '\t\t\tto = name + ".okra-kept-" + strconv.Itoa(n)\n\t\t\tcontinue\n',
+    to: '\t\t\treturn ""\n',
+    guard: "test aside",
+    fails: "NothingOfHisIsLost",
+  },
+  {
+    name: "bin-not-put-back",
+    file: "aside/aside.ergo",
+    from: '\tif lost != "" {\n\t\trefill(room, trash, record)\n',
+    to: '\tif lost != "" {\n',
+    guard: "test aside",
+    fails: "NothingOfHisIsLost",
+  },
+  {
+    name: "stopped-removal-forgotten",
+    file: "aside/aside.ergo",
+    from: "\t}\n\trefill(room, trash, record)\n\tlet (found",
+    to: "\t}\n\tlet (found",
+    guard: "test aside",
+    fails: "AKilledRemovalIsFinished",
+  },
 ];
 // Every selected mutant runs; a surviving, unbuildable or uneditable mutant
 // is reported and the run goes on, so one run names every failure.
@@ -350,10 +447,13 @@ async function judge(mutant: Mutant, dir: string): Promise<string | undefined> {
     source.replace(mutant.from, () => mutant.to),
   );
   if (mutant.guard === "removals") {
-    const check = await run(process.execPath, [join(root, "parity/removals.ts"), module], root);
+    const check = await run(process.execPath, [join(root, "parity/removals.ts"), module], root, {
+      ERGO: compiler,
+      OKRA_PARITY_SCRATCH: scratch,
+    });
     return check.code === 1 && check.out.includes(mutant.fails)
       ? undefined
-      : `survived: ${check.out}`;
+      : `survived: ${check.out}${check.err}`;
   }
   if (mutant.guard.startsWith("test ")) {
     const test = await run(compiler, ["test", join(module, mutant.guard.slice(5))], root);
@@ -367,12 +467,17 @@ async function judge(mutant: Mutant, dir: string): Promise<string | undefined> {
   if (built.code !== 0) return `unbuildable: ${built.out}${built.err}`;
   const result = await run(
     process.execPath,
-    [join(root, "parity/interrupted.ts"), `--binary=${binary}`, `--case=${mutant.guard}`],
+    mutant.guard === "spelling"
+      ? [join(root, "parity/spelling.ts"), `--binary=${binary}`]
+      : [join(root, "parity/interrupted.ts"), `--binary=${binary}`, `--case=${mutant.guard}`],
     root,
     { OKRA_PARITY_SCRATCH: scratch },
     900_000,
   );
-  if (result.code !== 1 || !result.out.includes(`FAIL ${mutant.fails}: `))
+  if (
+    result.code !== 1 ||
+    !new RegExp(`^FAIL .*${RegExp.escape(mutant.fails)}: `, "m").test(result.out)
+  )
     return `survived or wrong failure: ${result.out}${result.err}`;
   return undefined;
 }
