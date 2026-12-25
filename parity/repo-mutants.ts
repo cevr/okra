@@ -67,8 +67,8 @@ const mutants = [
   {
     name: "failed-extract-keeps-folder",
     file: "registryhttp/registry.ergo",
-    from: "\t\tcachefile.Remove(dest) catch {",
-    to: '\t\tcachefile.Remove(dest + "-absent") catch {',
+    from: "\t\tcachefile.Remove(dir, dest) catch {",
+    to: '\t\tcachefile.Remove(dir, dest + "-absent") catch {',
     seam: "npm",
   },
   {
