@@ -666,6 +666,22 @@ if (earlier && asked("earlier")) {
   report("add completes what a killed add of --earlier left", good, kills, `${left} left some`);
 }
 
+// ---- 9. what the owner writes while okra runs
+
+if (asked("race")) {
+  const race = spawnSync(
+    process.execPath,
+    [join(import.meta.dir, "race.ts"), `--binary=${binary}`, `--runs=${kills * 5}`],
+    { env: process.env, encoding: "utf8", timeout: 1_800_000 },
+  );
+  console.log(race.stdout.trimEnd());
+  report(
+    "what is written into a skill while okra runs is kept or named",
+    race.status === 0 ? 1 : 0,
+    1,
+  );
+}
+
 rmSync(work, { recursive: true, force: true });
 console.log(`INTERRUPTED EXIT: ${failed === 0 ? 0 : 1}`);
 process.exit(failed === 0 ? 0 : 1);

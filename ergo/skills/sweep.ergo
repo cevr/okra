@@ -1,0 +1,245 @@
+import filepath
+import fs
+import maps
+import okraport/staging
+import okraport/tree
+import sha256
+import slices
+import strings
+
+// How a room's old skill goes without anything of the owner's going with it. A
+// file added or changed while okra worked may have gone into the folder that
+// okra then moved out. So okra deletes a moved-out file only when it is, byte for
+// byte, one that the room's note says okra replaced or wrote. The rest goes back
+// into the skill, and is named. A folder goes only when it is empty, which the
+// host itself decides, so a file added at the last moment stays too.
+//
+// What is left open is a write to one of the known files between okra's last look
+// at its time and size and its removal, two host calls that follow each other. By then the file is in okra's own room, where only a
+// program that had it, or its folder, open from before can write.
+
+// digestOf stands for one file, or link, at one path in a skill.
+func digestOf(path string, kind string, text string) string { sha256.Sum(kind + " " + path + "\x00" + text) }
+
+// DigestsOf is what a note says of files.
+func DigestsOf(files []File) []string {
+	let mut out = []string{}
+	for f in files { out = out.Append(digestOf(f.Path, "file", f.Content)) }
+	out
+}
+
+// Standing is what a skill's folder holds at one moment, links not followed.
+type Standing { name string, files []File, links []File, digests []string }
+
+func DigestsIn(s Standing) []string { s.digests }
+
+// Stand looks at name's folder. What cannot be read is not in it, so okra does
+// not delete that.
+func Stand(dir string, name string) Standing needs fs.Files | fs.Entries | staging.Ground { stood(filepath.Join([]string{dir, name}), "", Standing{name: name, files: []File{}, links: []File{}, digests: []string{}}) }
+
+func stood(path string, inside string, so Standing) Standing needs fs.Files | fs.Entries | staging.Ground {
+	let seen = fs.Entries.ReadEntry(path) catch {
+	case _:
+		return so
+	}
+	match seen.Kind {
+	case fs.DirEntry:
+		let mut s = so
+		let entries = fs.Files.ReadDir(path) catch {
+		case _:
+			[]string{}
+		}
+		for entry in entries { s = stood(filepath.Join([]string{path, entry}), below(inside, entry), s) }
+		s
+	case fs.FileEntry:
+		let text = fs.Files.ReadFile(path) catch {
+		case _:
+			return so
+		}
+		Standing{name: so.name, links: so.links, files: so.files.Append(File{Path: inside, Content: text}), digests: so.digests.Append(digestOf(inside, "file", text))}
+	case fs.SymlinkEntry:
+		match staging.Ground.Link(path) {
+		case None:
+			so
+		case Some[string] as l:
+			Standing{name: so.name, files: so.files, links: so.links.Append(File{Path: inside, Content: l.Value}), digests: so.digests.Append(digestOf(inside, "link", l.Value))}
+		}
+	case fs.OtherEntry:
+		so
+	}
+}
+
+func below(inside string, entry string) string { if inside == "" { entry } else { inside + "/" + entry } }
+
+// Dropped is the paths in s that files does not have, when s is not what okra
+// installed, whose hash is given: putting files in its place on purpose drops
+// them. The lock has one hash for a whole skill, so of a file that both have
+// nobody can say whether the owner changed it.
+func Dropped(s Standing, hash Option[string], files []File) []string {
+	if len(s.links) == 0 && hash == (Some[string]{Value: Hash(s.files)}) { return []string{} }
+	let mut has = Map[string, bool]{}
+	for f in files { has[f.Path] = true }
+	let mut out = []string{}
+	for f in s.files { if has.Get(f.Path) == None { out = out.Append(f.Path) } }
+	for l in s.links { if has.Get(l.Path) == None && l.Path != "" { out = out.Append(l.Path) } }
+	out
+}
+
+// Parts is what of s is one of files or the beginning of one: what an install
+// of files that ended early left.
+func Parts(s Standing, files []File) []string {
+	let mut want = Map[string, string]{}
+	for f in files { want[f.Path] = f.Content }
+	DigestsOf(slices.Filter(s.files, func(f File) bool { begins(want, f.Path, f.Content) }))
+}
+
+// Kept is something okra did not write, in a folder of the skill Name that okra
+// moved out. At is where it is now. It is Stuck when the host would not let okra
+// put it back, and then still in the room, which stays for the next run to try.
+type Kept { Name string, At string, Stuck bool }
+
+type sweep { dir string, folder string, name string, known Map[string, bool] }
+
+// Finish removes every room of dir, and says what it kept out of them. The lock
+// is saved first: after this no room can be undone.
+func Finish(dir string) []Kept needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+	let mut kept = []Kept{}
+	let mut stay = []string{}
+	for room in staging.Rooms(dir) {
+		match noteOf(room) {
+		case None:
+		case Some[note] as s:
+			let n = s.Value
+			let w = sweep{dir: dir, folder: filepath.Join([]string{dir, n.Name}), name: n.Name, known: n.Known}
+			for entry in entriesOf(room) {
+				let path = filepath.Join([]string{room, entry})
+				if path == staging.Note(room) || (n.Kind == removing && path == formerAt(room)) { continue }
+				// A link in the skill's place: it goes, what it leads to stays.
+				if path == formerAt(room) && staging.Ground.Link(path) != None { continue }
+				for k in cleared(w, path, "") { kept = kept.Append(k) }
+				if !here(path) { continue }
+				kept = kept.Append(Kept{Name: n.Name, At: path, Stuck: true})
+				if !slices.Contains(stay, room) { stay = stay.Append(room) }
+			}
+			if slices.Contains(stay, room) && n.Kind != keeping { rekind(room, n) }
+		}
+	}
+	staging.ClearBut(dir, stay)
+	kept
+}
+
+// rekind makes a room that stays one that says nothing about the skill any more.
+func rekind(room string, n note) needs fs.Writes | staging.Ground {
+	noted(room, noteText(keeping, Placed{name: n.Name, hash: n.Hash}, n.From, slices.Collect(maps.Keys(n.Known))), true) catch {
+	case DiskRefused:
+	}
+}
+
+func entriesOf(path string) []string needs fs.Files {
+	fs.Files.ReadDir(path) catch {
+	case _:
+		[]string{}
+	}
+}
+
+// cleared deletes the known files at path, which was at inside in the skill, and
+// puts back the others.
+func cleared(w sweep, path string, inside string) []Kept needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+	let seen = fs.Entries.ReadEntry(path) catch {
+	case _:
+		return []Kept{}
+	}
+	match seen.Kind {
+	case fs.DirEntry:
+		let mut out = []Kept{}
+		// Again when a file came in, or was written to, after okra looked.
+		for _ in 0..3 {
+			for entry in entriesOf(path) { for k in cleared(w, filepath.Join([]string{path, entry}), below(inside, entry)) { out = out.Append(k) } }
+			if tree.Empty(w.dir, path) { break }
+		}
+		out
+	case fs.FileEntry:
+		let text = fs.Files.ReadFile(path) catch {
+		case _:
+			return putBeside(w, path, inside)
+		}
+		if w.known.Get(digestOf(inside, "file", text)) == None && !alike(filepath.Join([]string{w.folder, inside}), text) { return putBeside(w, path, inside) }
+		deleted(w, path, seen)
+	case fs.SymlinkEntry:
+		match staging.Ground.Link(path) {
+		case Some[string] as l:
+			if w.known.Get(digestOf(inside, "link", l.Value)) == None { return putBeside(w, path, inside) }
+			deleted(w, path, seen)
+		case None:
+			putBeside(w, path, inside)
+		}
+	case fs.OtherEntry:
+		putBeside(w, path, inside)
+	}
+}
+
+// deleted removes a file that was read after seen. One written to since stays,
+// and its folder is looked at again.
+func deleted(w sweep, path string, seen fs.Entry) []Kept needs fs.Files | fs.Writes | fs.Entries {
+	let _ = tree.Same(w.dir, path, seen)
+	[]Kept{}
+}
+
+// alike is whether the skill has a file at path with this text already.
+func alike(path string, text string) bool needs fs.Files | fs.Entries {
+	let seen = fs.Entries.ReadEntry(path) catch {
+	case _:
+		return false
+	}
+	let there = fs.Files.ReadFile(path) catch {
+	case _:
+		return false
+	}
+	seen.Kind == fs.FileEntry && there == text
+}
+
+// putBeside moves path to where it was in the skill, or beside what is there now.
+func putBeside(w sweep, path string, inside string) []Kept needs fs.Files | fs.Writes {
+	let mut at = if inside == "" { w.dir } else { w.folder }
+	let steps = strings.Split(if inside == "" { w.name } else { inside }, "/")
+	folderBelow(w.dir, at)
+	for i in 0..len(steps) {
+		let last = i == len(steps)-1
+		at = free(filepath.Join([]string{at, steps[i]}), !last)
+		if !last { folderBelow(w.dir, at) }
+	}
+	let went = moved(w.dir, path, at) catch {
+	case DiskRefused:
+		false
+	}
+	if went { []Kept{Kept{Name: w.name, At: at, Stuck: false}} } else { []Kept{} }
+}
+
+// free is path, or the first PATH.kept, PATH.kept-2 and on that nothing has; a
+// real folder will do when folder is true.
+func free(path string, folder bool) string needs fs.Files {
+	let mut at = path
+	let mut n = 1
+	for here(at) && !(folder && realFolder(at)) {
+		at = path + ".kept" + (if n == 1 { "" } else { "-\(n)" })
+		n = n + 1
+	}
+	at
+}
+
+func realFolder(path string) bool needs fs.Files {
+	let info = fs.Files.Lstat(path) catch {
+	case _:
+		return false
+	}
+	info.Dir
+}
+
+// folderBelow makes the folder path of dir unless it is there. tree.Move looks
+// again, so a failure here shows there.
+func folderBelow(dir string, path string) needs fs.Files | fs.Writes {
+	if here(path) || !tree.Reached(dir, path) { return }
+	fs.Writes.MkdirAll(path) catch {
+	case _:
+	}
+}

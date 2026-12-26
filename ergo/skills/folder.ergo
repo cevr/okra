@@ -3,6 +3,7 @@ import filepath
 import fs
 import okraport/staging
 import okraport/tree
+import slices
 import strconv
 import strings
 
@@ -104,6 +105,8 @@ func GoneName(g Gone) string { g.name }
 
 func FoundHash(f Found) string { f.hash }
 
+func FoundFiles(f Found) []File { f.files }
+
 // PartOf is whether name's folder holds nothing but files, or the beginnings of
 // them: what an install that ended early leaves. okra before staging rooms left
 // such a folder with no note beside it. Putting files in its place loses nothing,
@@ -133,7 +136,12 @@ func holdsOnly(path string, inside string, want Map[string, string]) bool needs 
 	case _:
 		return false
 	}
-	match want.Get(asked(inside)) {
+	begins(want, inside, text)
+}
+
+// begins is whether text is what want has for path, or its beginning.
+func begins(want Map[string, string], path string, text string) bool {
+	match want.Get(asked(path)) {
 	case None:
 		false
 	case Some[string] as w:
@@ -172,8 +180,9 @@ func Holds(f Found, files []File) Option[Placed] {
 // Place makes files the whole of dir/name. They are written in a room and
 // moved in when all are there, so a run that fails or is killed never leaves a
 // part of a skill. What was there before moves out first. The room stays until
-// the lock is saved: Undo takes the skill back out if it cannot be.
-func Place(dir string, name string, files []File, from Origin) Placed fails DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+// the lock is saved: Undo takes the skill back out if it cannot be. Then Finish
+// deletes of the old folder what over names, and puts the rest back.
+func Place(dir string, name string, files []File, from Origin, over []string) Placed fails DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	let folder = filepath.Join([]string{dir, name})
 	let placed = Placed{name: name, hash: Hash(files)}
 	try folderAt(dir)
@@ -184,11 +193,7 @@ func Place(dir string, name string, files []File, from Origin) Placed fails Disk
 		}
 	}
 	let room = try roomFor(dir, name)
-	moveIn(dir, folder, room, files, noteText(placing, placed, from)) catch {
-	case DiskRefused as e:
-		staging.Close(dir, room)
-		return e
-	}
+	try moveIn(dir, folder, room, files, noteText(placing, placed, from, slices.Concat(over, DigestsOf(files))))
 	placed
 }
 
@@ -197,10 +202,18 @@ func moveIn(dir string, folder string, room string, files []File, note string) f
 	let before = here(folder)
 	try noted(room, note, before)
 	if before { let _ = try moved(dir, folder, formerAt(room)) }
-	let _ = moved(dir, incomingAt(room), folder) catch {
-	case DiskRefused as e:
-		putBack(dir, folder, room)
-		return e
+	for tries in 0..5 {
+		let _ = moved(dir, incomingAt(room), folder) catch {
+		case DiskRefused as e:
+			// The owner may have made the folder again since it moved out.
+			if tries < 4 && here(folder) {
+				tryMove(dir, folder, metAt(room))
+				continue
+			}
+			putBack(dir, folder, room)
+			return e
+		}
+		return
 	}
 }
 
@@ -249,7 +262,7 @@ func Clear(dir string, name string) Gone fails DiskRefused needs fs.Files | fs.W
 	}
 	let room = try roomFor(dir, name)
 	let gone = Gone{name: name, was: true}
-	takeOut(dir, folder, room, noteText(removing, Placed{name: name, hash: ""}, Origin{Source: "", SkillPath: "", Ref: None})) catch {
+	takeOut(dir, folder, room, noteText(removing, Placed{name: name, hash: ""}, Origin{Source: "", SkillPath: "", Ref: None}, []string{})) catch {
 	case DiskRefused as e:
 		staging.Close(dir, room)
 		return e
@@ -265,6 +278,10 @@ func takeOut(dir string, folder string, room string, note string) fails DiskRefu
 func incomingAt(room string) string { filepath.Join([]string{room, "new"}) }
 
 func formerAt(room string) string { filepath.Join([]string{room, "old"}) }
+
+// metAt is a free name in the room for a folder that somebody made in the
+// skill's place while the skill was out.
+func metAt(room string) string needs fs.Files { free(filepath.Join([]string{room, "met"}), false) }
 
 func roomFor(dir string, name string) string fails DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	staging.Room(dir, strconv.Itoa(int(crc32.Checksum(name)))) catch {
@@ -287,9 +304,14 @@ func here(path string) bool needs fs.Files {
 }
 
 // putBack undoes what a room did to folder: what moved in goes back to the
-// room, and what moved out goes back to its place.
+// room, and what moved out goes back to its place. A folder that somebody made
+// there meanwhile makes way.
 func putBack(dir string, folder string, room string) needs fs.Files | fs.Writes {
-	if here(folder) && !here(incomingAt(room)) { tryMove(dir, folder, incomingAt(room)) }
+	if here(folder) && !here(incomingAt(room)) {
+		tryMove(dir, folder, incomingAt(room))
+	} else if here(folder) && here(formerAt(room)) {
+		tryMove(dir, folder, metAt(room))
+	}
 	if !here(folder) { tryMove(dir, formerAt(room), folder) }
 }
 
@@ -304,10 +326,14 @@ func tryMove(dir string, from string, to string) needs fs.Files | fs.Writes {
 
 let placing = "place"
 let removing = "remove"
+// A room that only keeps what Finish could not put back.
+let keeping = "keep"
 
-type note { Kind string, Name string, Hash string, From Origin }
+// note is a room's. Known is the digests of the files that okra may delete.
+type note { Kind string, Name string, Hash string, From Origin, Known Map[string, bool] }
 
-func noteText(kind string, p Placed, from Origin) string { kind + "\n" + Encode(put(EmptyLock(), p.name, Entry{Source: from.Source, SkillPath: from.SkillPath, Ref: from.Ref, Hash: Some[string]{Value: p.hash}, InstalledAt: "", UpdatedAt: ""})) }
+// noteText is the kind, a line for each known digest, and an entry of the lock.
+func noteText(kind string, p Placed, from Origin, known []string) string { strings.Join(slices.Concat([]string{kind}, known), "\n") + "\n" + Encode(put(EmptyLock(), p.name, Entry{Source: from.Source, SkillPath: from.SkillPath, Ref: from.Ref, Hash: Some[string]{Value: p.hash}, InstalledAt: "", UpdatedAt: ""})) }
 
 // noted writes the room's note. One that guards a skill already there is
 // synced, so that not even a power cut loses what moved out.
@@ -326,8 +352,11 @@ func noteOf(room string) Option[note] needs fs.Files {
 		return None
 	}
 	let end = strings.Index(text, "\n")
-	if end < 0 { return None }
-	let l = Decode(text[end+1:]) catch {
+	let entry = strings.Index(text, "\n{")
+	if end < 0 || entry < 0 { return None }
+	let mut known = Map[string, bool]{}
+	for line in strings.Split(text[end:entry], "\n") { if line != "" { known[line] = true } }
+	let l = Decode(text[entry+1:]) catch {
 	case LockFailed:
 		return None
 	}
@@ -338,7 +367,7 @@ func noteOf(room string) Option[note] needs fs.Files {
 		case Some[string] as h:
 			h.Value
 		}
-		return Some[note]{Value: note{Kind: text[:end], Name: n.Name, Hash: hash, From: Origin{Source: n.Entry.Source, SkillPath: n.Entry.SkillPath, Ref: n.Entry.Ref}}}
+		return Some[note]{Value: note{Kind: text[:end], Name: n.Name, Hash: hash, From: Origin{Source: n.Entry.Source, SkillPath: n.Entry.SkillPath, Ref: n.Entry.Ref}, Known: known}}
 	}
 	None
 }
@@ -372,9 +401,11 @@ func Settle(dir string) Settled needs fs.Files | fs.Writes | fs.Entries | stagin
 			let folder = filepath.Join([]string{dir, n.Name})
 			if n.Kind == removing {
 				if !here(folder) { out = out.Append(Gone{name: n.Name, was: true}) }
+			} else if n.Kind != placing {
+				continue
 			} else if !here(incomingAt(room)) {
 				if here(folder) { landed = landed.Append(Landing{Skill: Placed{name: n.Name, hash: n.Hash}, From: n.From}) }
-			} else if !here(folder) && here(formerAt(room)) {
+			} else if here(formerAt(room)) {
 				putBack(dir, folder, room)
 				if here(folder) { back = back.Append(n.Name) }
 			}
@@ -388,8 +419,11 @@ func Undo(dir string) needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	for room in staging.Rooms(dir) {
 		match noteOf(room) {
 		case None:
-		case Some[note] as n:
-			putBack(dir, filepath.Join([]string{dir, n.Value.Name}), room)
+		case Some[note] as s:
+			let n = s.Value
+			// A removal that had not begun, and a room that only keeps, did nothing.
+			if n.Kind != placing && !(n.Kind == removing && here(formerAt(room))) { continue }
+			putBack(dir, filepath.Join([]string{dir, n.Name}), room)
 		}
 	}
 }

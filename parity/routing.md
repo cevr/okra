@@ -150,6 +150,17 @@ packed tarball and runs it.
   (`Noted in the lock: NAME ...`), one that had moved out for an update that did
   not move in is put back, a removal that had begun is finished, the rest is
   deleted. Guard: `parity/interrupted.ts`.
+- A file that the owner adds or changes in a skill while `skills update` or
+  `skills add` replaces it is not lost. The note lists a digest of each file that
+  okra replaces or writes. okra deletes a moved-out file only if it is one of
+  those, and a folder only when it is empty. The rest goes back into the skill, or
+  to `NAME.kept` beside a file that is there now, and is named (`Kept PATH: ...`).
+  The reference loses what is written before it deletes the skill. `update
+  --force` drops what was there before it looked, as the reference does, and names
+  each file that the new version does not have (`Dropped from NAME ...`); the lock
+  has one hash for a skill, so an earlier edit to a file of the skill cannot be
+  told from the old version. `remove` drops all, without a name. Guard:
+  `parity/race.ts`.
 - A skill folder that is in no lock and holds nothing but files of the skill
   being added, or beginnings of them, is what a killed `add` of the reference or
   of okra up to 0.15.0 left. `skills add` of that skill installs it and notes it

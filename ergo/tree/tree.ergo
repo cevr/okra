@@ -122,6 +122,22 @@ func File(root string, path string) fails fs.NotFound | fs.Denied | fs.Failed ne
 	try fs.Writes.Remove(path)
 }
 
+// Same is File for a file that is still as seen says it was; false is that it is
+// not, and stays. The look at it is the last thing before the removal.
+func Same(root string, path string, seen fs.Entry) bool needs fs.Files | fs.Writes | fs.Entries {
+	if seen.Kind == fs.DirEntry || !Reached(root, path) { return false }
+	let now = fs.Entries.ReadEntry(path) catch {
+	case _:
+		return false
+	}
+	if now.ID != seen.ID || now.Kind != seen.Kind || now.Size != seen.Size || now.ModTime != seen.ModTime { return false }
+	fs.Writes.Remove(path) catch {
+	case _:
+		return false
+	}
+	true
+}
+
 // Empty removes the folder at path if it is a real one with nothing in it, and
 // says whether it went.
 func Empty(root string, path string) bool needs fs.Files | fs.Writes {
@@ -269,6 +285,20 @@ func besideLinks(host fs.Host) string fails fs.NotFound | fs.Denied | fs.Failed 
 	}
 	if there("cache/sibling") || !there("out/sub/file") { return "at the end" }
 	""
+}
+
+// WrittenToStays: Same takes a file as it was seen, and not once it is written to.
+test WrittenToStays {
+	let disk = fstest.NewMemory()
+	with context { fs.Files: disk, fs.Writes: disk, fs.Entries: disk } {
+		try fs.Writes.MkdirAll("cache/a")
+		try fs.Writes.WriteFile("cache/a/file", "x")
+		let seen = try fs.Entries.ReadEntry("cache/a/file")
+		try fs.Writes.AppendFile("cache/a/file", "y")
+		assert !Same("cache", "cache/a/file", seen) && there("cache/a/file")
+		let now = try fs.Entries.ReadEntry("cache/a/file")
+		assert Same("cache", "cache/a/file", now) && !there("cache/a/file")
+	}
 }
 
 // AnotherDiskStays: a disk mounted in a tree stays, and so do the folders it is

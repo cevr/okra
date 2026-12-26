@@ -181,6 +181,30 @@ const mutants: Mutant[] = [
     guard: "half",
     fails: "add leaves a skill with anything else in it",
   },
+  {
+    name: "old-skill-goes-whole",
+    file: "skills/sweep.ergo",
+    from: "path == staging.Note(room) || (n.Kind == removing && path == formerAt(room))",
+    to: "path == staging.Note(room) || path == formerAt(room)",
+    guard: "race",
+    fails: "update, file added",
+  },
+  {
+    name: "changed-file-goes-as-known",
+    file: "skills/sweep.ergo",
+    from: '\t\tif w.known.Get(digestOf(inside, "file", text)) == None && !alike(filepath.Join([]string{w.folder, inside}), text) {',
+    to: '\t\tif w.known.Get(digestOf(inside, "file", text)) == None && !here(filepath.Join([]string{w.folder, inside})) {',
+    guard: "race",
+    fails: "update, file edited",
+  },
+  {
+    name: "written-to-since-it-was-read",
+    file: "tree/tree.ergo",
+    from: " || now.Size != seen.Size || now.ModTime != seen.ModTime",
+    to: "",
+    guard: "test tree",
+    fails: "WrittenToStays",
+  },
 ];
 // Every selected mutant runs; a surviving, unbuildable or uneditable mutant
 // is reported and the run goes on, so one run names every failure.

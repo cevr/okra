@@ -80,6 +80,9 @@ Each names the line of `parity/interrupted.ts` that must fail, or the law of a p
 - `another-remover`: a command calls the host's remove itself (`parity/removals.ts`).
 - `half-skill-counts-as-installed`: `skills add` leaves the half skill of an earlier okra.
 - `half-skill-may-hold-anything`: `skills add` replaces a folder that holds something of the owner's.
+- `old-skill-goes-whole`: the old folder of a replaced skill is deleted with what the owner put in it meanwhile (`parity/race.ts`).
+- `changed-file-goes-as-known`: a file the owner changed meanwhile is deleted because the new version has one of that name.
+- `written-to-since-it-was-read`: a file written to between the look and the removal goes (test in `ergo/tree`).
 
 ## SHIP: the package launcher (`bun parity/launcher.ts --mutants`; no earlier probe ran the package layout)
 

@@ -176,7 +176,7 @@ func removeByName(setup SkillsSetup, name string) fails skills.Failed | skills.D
 	let gone = try skills.Clear(setup.Dir, name)
 	if !skills.Was(gone) { io.Stderr.Eprintln("  Directory already removed, cleaning lock entry") }
 	try saveOrUndo(setup, skills.Forget(try lockOrFail(), gone))
-	staging.Clear(setup.Dir)
+	finish(setup)
 	io.Stdout.Println("  Removed: " + name)
 }
 
@@ -299,7 +299,7 @@ func fetchIncoming(setup SkillsSetup, e skills.Entry) incoming fails notFetched 
 	incoming{Files: files, Moved: None}
 }
 
-func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
+func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
 	brought(setup, named, dryRun, force) catch {
 	case notFetched as n:
 		skills.NotUpdated{Reason: n.Reason}
@@ -308,7 +308,9 @@ func updateOne(setup SkillsSetup, named skills.Named, dryRun bool, force bool) s
 	}
 }
 
-func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome fails notFetched | skills.DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
+func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) skills.Outcome fails notFetched | skills.DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
+	// What --force may drop is what is there now; what comes later is kept.
+	let standing = if force { Some[skills.Standing]{Value: skills.Stand(setup.Dir, named.Name)} } else { None }
 	let found = try skills.Look(setup.Dir, named.Name)
 	match named.Entry.Hash {
 	case Some[string] as h:
@@ -328,8 +330,20 @@ func brought(setup SkillsSetup, named skills.Named, dryRun bool, force bool) ski
 	case Some[string] as m:
 		m.Value
 	}
-	let placed = if dryRun { None } else { Some[skills.Placed]{Value: try skills.Place(setup.Dir, named.Name, got.Files, skills.Origin{Source: named.Entry.Source, SkillPath: path, Ref: named.Entry.Ref})} }
-	skills.Changed{Moved: got.Moved, Installed: placed, NoBaseline: named.Entry.Hash == None}
+	if dryRun { return skills.Changed{Moved: got.Moved, Installed: None, NoBaseline: named.Entry.Hash == None} }
+	let over = match standing {
+	case None:
+		skills.DigestsOf(skills.FoundFiles(found))
+	case Some[skills.Standing] as s:
+		skills.DigestsIn(s.Value)
+	}
+	let placed = try skills.Place(setup.Dir, named.Name, got.Files, skills.Origin{Source: named.Entry.Source, SkillPath: path, Ref: named.Entry.Ref}, over)
+	match standing {
+	case None:
+	case Some[skills.Standing] as s:
+		sayDropped(named.Name, skills.Dropped(s.Value, named.Entry.Hash, got.Files))
+	}
+	skills.Changed{Moved: got.Moved, Installed: Some[skills.Placed]{Value: placed}, NoBaseline: named.Entry.Hash == None}
 }
 
 func printJSON(r skills.Report) needs io.Stdout { io.Stdout.Println(skills.ReportJSON(r)) }

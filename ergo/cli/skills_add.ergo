@@ -67,12 +67,12 @@ func nameOf(files []skills.File, fallback string) string {
 	fallback
 }
 
-func installFromRepo(setup SkillsSetup, i FromRepo) skills.Landing fails skills.Failed | skills.DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
+func installFromRepo(setup SkillsSetup, i FromRepo) skills.Landing fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
 	let files = try github.FetchSkillDir(setup.Hub, i.Owner, i.Repo, i.SkillDir, orDefault(i.Ref))
 	try placed(setup, nameOf(files, fallbackName(i.SkillDir, i.Repo)), files, skills.Origin{Source: i.Source, SkillPath: skillMdPathFor(i.SkillDir), Ref: i.Ref})
 }
 
-func installFromFolder(setup SkillsSetup, path string) skills.Landing fails skills.Failed | skills.DiskRefused needs fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground {
+func installFromFolder(setup SkillsSetup, path string) skills.Landing fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
 	let abs = skills.Resolve(workdir.Cwd(), path)
 	let md = abs + "/SKILL.md"
 	if !(try skills.There(md)) { return skills.NoSkills("No SKILL.md found in " + abs) }
@@ -82,14 +82,27 @@ func installFromFolder(setup SkillsSetup, path string) skills.Landing fails skil
 
 // installFromWeb writes the skill file fetched while planning: the
 // response was a skill file, so nothing is fetched twice.
-func installFromWeb(setup SkillsSetup, w FromWeb) skills.Landing fails skills.DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+func installFromWeb(setup SkillsSetup, w FromWeb) skills.Landing fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
 	try placed(setup, w.Skill.Name, webFiles(w.Skill.Content), skills.Origin{Source: w.URL, SkillPath: "SKILL.md", Ref: None})
 }
 
-// placed is files placed as the skill name, from where they came.
-func placed(setup SkillsSetup, name string, files []skills.File, from skills.Origin) skills.Landing fails skills.DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground { skills.Landing{Skill: try skills.Place(setup.Dir, name, files, from), From: from} }
+// placed is files placed as the skill name, from where they came. A skill in the
+// lock is replaced as it is. In a folder that no lock names, only what an
+// earlier add of files left is okra's.
+func placed(setup SkillsSetup, name string, files []skills.File, from skills.Origin) skills.Landing fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
+	let standing = skills.Stand(setup.Dir, name)
+	let had = skills.Get(try lockOrFail(), name)
+	let over = if had == None { skills.Parts(standing, files) } else { skills.DigestsIn(standing) }
+	let skill = try skills.Place(setup.Dir, name, files, from, over)
+	match had {
+	case None:
+	case Some[skills.Entry] as e:
+		sayDropped(name, skills.Dropped(standing, e.Value.Hash, files))
+	}
+	skills.Landing{Skill: skill, From: from}
+}
 
-func runInstall(setup SkillsSetup, i Install) skills.Landing fails skills.Failed | skills.DiskRefused needs fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler {
+func runInstall(setup SkillsSetup, i Install) skills.Landing fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
 	match i {
 	case FromRepo as r:
 		try installFromRepo(setup, r)
@@ -365,7 +378,7 @@ func addSkills(setup SkillsSetup, sources []string) fails skills.Failed | skills
 func removeEmpty(dir string) needs fs.Files | fs.Writes { let _ = tree.Empty(filepath.Dir(dir), dir) }
 
 func installAll(setup SkillsSetup, items []keyed, planFailures []sourceNote) fails skills.Failed | skills.DiskRefused needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | io.Stdout | io.Stderr {
-	let results = tasks.Transform(items, 5, func(k keyed) installed needs fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
+	let results = tasks.Transform(items, 5, func(k keyed) installed needs skills.Locks | fs.Files | os.Process | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | io.Stderr {
 		let done = runInstall(setup, k.Install) catch {
 		case skills.Failed as f:
 			io.Stderr.Eprintln(skills.ProgressLine(k.Key, "failed"))

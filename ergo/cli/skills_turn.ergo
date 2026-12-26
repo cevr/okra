@@ -5,6 +5,7 @@ import okraport/staging
 import os
 import scope
 import signal
+import strings
 import time
 
 // A command that changes the skills holds the skills folder's turn while it
@@ -36,7 +37,7 @@ func inTurn[R](setup SkillsSetup, body own func() fails skills.Failed | skills.D
 		try settle(setup)
 		return e
 	}
-	staging.Clear(setup.Dir)
+	finish(setup)
 }
 
 // nameForeign names what only looks like okra's work, which no command changes.
@@ -68,7 +69,7 @@ func settle(setup SkillsSetup) fails skills.Failed needs skills.Locks | fs.Files
 		if len(said) > 0 { try saveOrUndo(setup, lock) }
 		for line in said { io.Stderr.Eprintln(line) }
 	}
-	staging.Clear(setup.Dir)
+	finish(setup)
 }
 
 // settleIfFree is settle for a command that only reads: it waits for nobody,
@@ -86,11 +87,22 @@ func settleIfFree(setup SkillsSetup) needs skills.Locks | fs.Files | fs.Writes |
 }
 
 // saveOrUndo saves the lock, or takes back what this turn did to the folder.
-func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground {
+func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
 	saveOrFail(l) catch {
 	case skills.Failed as e:
 		skills.Undo(setup.Dir)
-		staging.Clear(setup.Dir)
+		finish(setup)
 		return e
 	}
+}
+
+// finish closes the turn's rooms, and names what the owner put in a skill while
+// okra was replacing it.
+func finish(setup SkillsSetup) needs fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
+	for k in skills.Finish(setup.Dir) { io.Stderr.Eprintln(if k.Stuck { "Left at " + k.At + ": added or changed in " + k.Name + " while okra replaced it, and okra could not put it back" } else { "Kept " + k.At + ": added or changed in " + k.Name + " while okra replaced it" }) }
+}
+
+// sayDropped names what replacing a skill on purpose takes away.
+func sayDropped(name string, paths []string) needs io.Stderr {
+	if len(paths) > 0 { io.Stderr.Eprintln("  Dropped from " + name + ", which is not as okra installed it: " + strings.Join(paths, ", ")) }
 }
