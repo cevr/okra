@@ -176,6 +176,9 @@ function fresh() {
   mkdirSync(home, { recursive: true });
 }
 
+/** Runs that kept, or named, a file that okra itself wrote. */
+let own = 0;
+
 /** One run of program with the owner's write after ms. */
 async function raced(c: Case, program: string, n: number, ms: number, kill: number): Promise<Fate> {
   fresh();
@@ -204,6 +207,11 @@ async function raced(c: Case, program: string, n: number, ms: number, kill: numb
     const next = okra(program, n % 2 ? ["skills"] : ["skills", "update"]);
     said += next.stdout + next.stderr;
   }
+  // Only what the owner wrote is kept: okra knows its own files, and they go.
+  const kept = [...said.matchAll(/^(?:Kept|Left at) (.+?): /gm)].map(([, at]) => at!);
+  const strays = files(home).filter(([at, text]) => /\.kept/.test(at) && text !== mine);
+  if (strays.length || kept.some((at) => !existsSync(at) || readFileSync(at, "utf8") !== mine))
+    own++;
   if (!wrote) return "not written";
   const left = files(home).filter(([, text]) => text === mine);
   if (left.some(([at]) => at === path || (c.from && at === join(c.from(n), path))))
@@ -238,6 +246,9 @@ for (const c of cases) {
       const fate = await raced(c, program, i, (long[k]! * i) / count, kill);
       fates[k]![fate] = (fates[k]![fate] ?? 0) + 1;
     }
+  if (own) failed++;
+  console.log(`${own ? "FAIL" : "ok  "} ${c.name}: ${own} runs kept a file of okra's own`);
+  own = 0;
   const lost = (k: string) => fates[k]!.lost ?? 0;
   // Two shares of count runs differ by chance; two standard errors are allowed.
   const both = (lost("main") + lost("head")) / (2 * count);

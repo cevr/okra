@@ -176,8 +176,8 @@ const mutants: Mutant[] = [
   {
     name: "half-skill-may-hold-anything",
     file: "skills/folder.ergo",
-    from: "\tmatch want.Get(asked(inside)) {\n\tcase None:\n\t\tfalse\n",
-    to: "\tmatch want.Get(asked(inside)) {\n\tcase None:\n\t\ttrue\n",
+    from: "\tmatch want.Get(asked(path)) {\n\tcase None:\n\t\tfalse\n",
+    to: "\tmatch want.Get(asked(path)) {\n\tcase None:\n\t\ttrue\n",
     guard: "half",
     fails: "add leaves a skill with anything else in it",
   },

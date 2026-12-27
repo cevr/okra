@@ -1,5 +1,6 @@
 import filepath
 import fs
+import hex
 import maps
 import okraport/staging
 import okraport/tree
@@ -15,11 +16,13 @@ import strings
 // host itself decides, so a file added at the last moment stays too.
 //
 // What is left open is a write to one of the known files between okra's last look
-// at its time and size and its removal, two host calls that follow each other. By then the file is in okra's own room, where only a
-// program that had it, or its folder, open from before can write.
+// at its time and size and its removal, two host calls that follow each other. By
+// then the file is in okra's own room, where only a program that had it, or its
+// folder, open from before can write.
 
-// digestOf stands for one file, or link, at one path in a skill.
-func digestOf(path string, kind string, text string) string { sha256.Sum(kind + " " + path + "\x00" + text) }
+// digestOf stands for one file, or link, at one path in a skill. It is hex, as a
+// note has one to a line.
+func digestOf(path string, kind string, text string) string { hex.Encode(sha256.Sum(kind + " " + path + "\x00" + text)) }
 
 // DigestsOf is what a note says of files.
 func DigestsOf(files []File) []string {
