@@ -99,7 +99,9 @@ func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skil
 // finish closes the turn's rooms, and names what the owner put in a skill while
 // okra was replacing it.
 func finish(setup SkillsSetup) needs fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
-	for k in skills.Finish(setup.Dir) { io.Stderr.Eprintln(if k.Stuck { "Left at " + k.At + ": added or changed in " + k.Name + " while okra replaced it, and okra could not put it back" } else { "Kept " + k.At + ": added or changed in " + k.Name + " while okra replaced it" }) }
+	let done = skills.Finish(setup.Dir)
+	for k in done.Kept { io.Stderr.Eprintln(if k.Stuck { "Left at " + k.At + ": added or changed in " + k.Name + " while okra replaced it, and okra could not put it back" } else { "Kept " + k.At + ": added or changed in " + k.Name + " while okra replaced it" }) }
+	skills.Close(setup.Dir, done)
 }
 
 // sayDropped names what replacing a skill on purpose takes away.

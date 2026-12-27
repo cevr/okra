@@ -184,8 +184,8 @@ const mutants: Mutant[] = [
   {
     name: "old-skill-goes-whole",
     file: "skills/sweep.ergo",
-    from: "path == staging.Note(room) || (n.Kind == removing && path == formerAt(room))",
-    to: "path == staging.Note(room) || path == formerAt(room)",
+    from: "path == recordAt(room) || (n.Kind == removing && path == formerAt(room))",
+    to: "path == recordAt(room) || path == formerAt(room)",
     guard: "race",
     fails: "update, file added",
   },
@@ -196,6 +196,14 @@ const mutants: Mutant[] = [
     to: '\t\tif w.known.Get(digestOf(inside, "file", text)) == None && !here(filepath.Join([]string{w.folder, inside})) {',
     guard: "race",
     fails: "update, file edited",
+  },
+  {
+    name: "keep-goes-unrecorded",
+    file: "skills/sweep.ergo",
+    from: "\tif !record(w.room, to) { return []Kept{} }\n",
+    to: "",
+    guard: "race",
+    fails: "update killed after a keep, then one whole command",
   },
   {
     name: "written-to-since-it-was-read",

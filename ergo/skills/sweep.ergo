@@ -15,10 +15,16 @@ import strings
 // into the skill, and is named. A folder goes only when it is empty, which the
 // host itself decides, so a file added at the last moment stays too.
 //
-// What is left open is a write to one of the known files between okra's last look
-// at its time and size and its removal, two host calls that follow each other. By
-// then the file is in okra's own room, where only a program that had it, or its
-// folder, open from before can write.
+// okra writes where a file goes in the room before the file goes there, and drops
+// that record after it has named the file. So the next run names what a killed one
+// kept and did not name.
+//
+// What is left open is a program that has one of the known files open from before.
+// From the moment okra removes the file, all that the program writes to it is lost,
+// until it closes it: the file has no name any more. The same goes for a write
+// between okra's last look at a file's time and size and its removal, two host
+// calls that follow each other, by a program that has the file or its folder open.
+// Only removal below an open folder can close this.
 
 // digestOf stands for one file, or link, at one path in a skill. It is hex, as a
 // note has one to a line.
@@ -101,11 +107,15 @@ func Parts(s Standing, files []File) []string {
 // put it back, and then still in the room, which stays for the next run to try.
 type Kept { Name string, At string, Stuck bool }
 
-type sweep { dir string, folder string, name string, known Map[string, bool] }
+type sweep { dir string, folder string, name string, room string, known Map[string, bool] }
 
-// Finish removes every room of dir, and says what it kept out of them. The lock
-// is saved first: after this no room can be undone.
-func Finish(dir string) []Kept needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+// Finished is what Finish did, for Close.
+type Finished { Kept []Kept, stay []string }
+
+// Finish empties the rooms of dir, and says what it kept out of them, and what an
+// ended run kept and may not have named. The lock is saved first: after this no
+// room can be undone. Close comes when all that is Kept is named.
+func Finish(dir string) Finished needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	let mut kept = []Kept{}
 	let mut stay = []string{}
 	for room in staging.Rooms(dir) {
@@ -113,10 +123,14 @@ func Finish(dir string) []Kept needs fs.Files | fs.Writes | fs.Entries | staging
 		case None:
 		case Some[note] as s:
 			let n = s.Value
-			let w = sweep{dir: dir, folder: filepath.Join([]string{dir, n.Name}), name: n.Name, known: n.Known}
+			let w = sweep{dir: dir, folder: filepath.Join([]string{dir, n.Name}), name: n.Name, room: room, known: n.Known}
+			for inside in recorded(room) {
+				let at = filepath.Join([]string{dir, inside})
+				if here(at) { kept = kept.Append(Kept{Name: n.Name, At: at, Stuck: false}) }
+			}
 			for entry in entriesOf(room) {
 				let path = filepath.Join([]string{room, entry})
-				if path == staging.Note(room) || (n.Kind == removing && path == formerAt(room)) { continue }
+				if path == staging.Note(room) || path == recordAt(room) || (n.Kind == removing && path == formerAt(room)) { continue }
 				// A link in the skill's place: it goes, what it leads to stays.
 				if path == formerAt(room) && staging.Ground.Link(path) != None { continue }
 				for k in cleared(w, path, "") { kept = kept.Append(k) }
@@ -127,8 +141,42 @@ func Finish(dir string) []Kept needs fs.Files | fs.Writes | fs.Entries | staging
 			if slices.Contains(stay, room) && n.Kind != keeping { rekind(room, n) }
 		}
 	}
-	staging.ClearBut(dir, stay)
-	kept
+	Finished{Kept: kept, stay: stay}
+}
+
+// Close removes the rooms that Finish emptied. The records go first: a run that
+// ends before that has the next one name the same files again.
+func Close(dir string, f Finished) needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
+	for room in staging.Rooms(dir) {
+		if !here(recordAt(room)) { continue }
+		tree.File(dir, recordAt(room)) catch {
+		case _:
+		}
+	}
+	staging.ClearBut(dir, f.stay)
+}
+
+// recordAt is the room's list of where in the skills folder its files went, each
+// path before its file. No path has the byte 0, which stands on both sides.
+func recordAt(room string) string { filepath.Join([]string{room, "kept"}) }
+
+func recorded(room string) []string needs fs.Files {
+	let text = fs.Files.ReadFile(recordAt(room)) catch {
+	case _:
+		return []string{}
+	}
+	let paths = strings.Split(text, "\x00")
+	slices.Filter(paths[:len(paths)-1], func(path string) bool { path != "" })
+}
+
+// record is whether the room now says that a file goes to inside.
+func record(room string, inside string) bool needs fs.Writes | staging.Ground {
+	fs.Writes.AppendFile(recordAt(room), "\x00"+inside+"\x00") catch {
+	case _:
+		return false
+	}
+	staging.Ground.Harden(recordAt(room))
+	true
 }
 
 // rekind makes a room that stays one that says nothing about the skill any more.
@@ -202,15 +250,19 @@ func alike(path string, text string) bool needs fs.Files | fs.Entries {
 }
 
 // putBeside moves path to where it was in the skill, or beside what is there now.
-func putBeside(w sweep, path string, inside string) []Kept needs fs.Files | fs.Writes {
+// Where okra cannot record that first, the file stays in the room.
+func putBeside(w sweep, path string, inside string) []Kept needs fs.Files | fs.Writes | staging.Ground {
 	let mut at = if inside == "" { w.dir } else { w.folder }
 	let steps = strings.Split(if inside == "" { w.name } else { inside }, "/")
+	let mut to = if inside == "" { "" } else { w.name }
 	folderBelow(w.dir, at)
 	for i in 0..len(steps) {
 		let last = i == len(steps)-1
 		at = free(filepath.Join([]string{at, steps[i]}), !last)
+		to = below(to, filepath.Base(at))
 		if !last { folderBelow(w.dir, at) }
 	}
+	if !record(w.room, to) { return []Kept{} }
 	let went = moved(w.dir, path, at) catch {
 	case DiskRefused:
 		false

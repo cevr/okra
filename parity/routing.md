@@ -155,6 +155,12 @@ packed tarball and runs it.
   okra replaces or writes. okra deletes a moved-out file only if it is one of
   those, and a folder only when it is empty. The rest goes back into the skill, or
   to `NAME.kept` beside a file that is there now, and is named (`Kept PATH: ...`).
+  Where it goes is recorded first, so after a kill the next `add`, `update`,
+  `remove` or `list` names it; a kill between the naming and the end of the record
+  has it named twice. Still open: a program that has a file of the skill open from
+  before the update loses what it writes to it from the moment okra removes the old
+  file until the program closes it, and in the two host calls before that. This
+  closes only when okra can remove below an open folder. The reference loses more.
   The reference loses what is written before it deletes the skill. `update
   --force` drops what was there before it looked, as the reference does, and names
   each file that the new version does not have (`Dropped from NAME ...`); the lock

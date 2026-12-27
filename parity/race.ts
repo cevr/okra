@@ -266,6 +266,96 @@ for (const c of cases) {
         .join(", ")}`,
     );
 }
+// ---- a kill after a keep
+
+/** The rooms of okra's that hold an old skill now. */
+function olds(): string[] {
+  const area = join(skills, ".okra-staging");
+  try {
+    return readdirSync(area)
+      .map((room) => join(area, room, "old"))
+      .filter((old) => existsSync(join(old, "d1/f1")));
+  } catch {
+    return [];
+  }
+}
+const isKept = (path: string) => !path.includes("/.okra-staging/") && path.includes(".kept");
+const keptNow = () => files(skills).filter(([at]) => isKept(at));
+/** The paths that okra named as kept, one for each time. */
+const naming = (said: string) => [...said.matchAll(/^Kept (.+?): /gm)].map(([, at]) => at!);
+
+/**
+ * An update in which the owner changes three files of each old skill while okra
+ * has it out, so okra has 30 to keep. It is killed ms after the first is kept;
+ * without ms it ends by itself. The time is from the first keep to the end.
+ */
+async function keeping(program: string, ms?: number) {
+  fresh();
+  const args = update(program);
+  const child = spawn(program, args, { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
+  let said = "";
+  child.stdout.on("data", (d) => (said += d));
+  child.stderr.on("data", (d) => (said += d));
+  const ended = new Promise<void>((done) => child.once("close", () => done()));
+  const mine: string[] = [];
+  const seen = new Set<string>();
+  const limit = performance.now() + 10_000;
+  // Nothing here waits, so the writes and the kill come when they are due.
+  while (performance.now() < limit && !names.some((n) => existsSync(join(skills, n, "d1/f1.kept"))))
+    for (const old of olds()) {
+      if (seen.has(old)) continue;
+      seen.add(old);
+      for (const f of ["d0/f3", "d1/f1", "d2/f2"]) {
+        const text = `of the owner ${mine.length}`;
+        try {
+          writeFileSync(join(old, f), text, { flag: "r+" });
+          mine.push(text);
+        } catch {}
+      }
+    }
+  const first = performance.now();
+  if (ms !== undefined) {
+    while (performance.now() < first + ms) {}
+    child.kill("SIGKILL");
+  }
+  await ended;
+  return { said, mine, took: performance.now() - first };
+}
+
+const afterKeep = "update killed after a keep, then one whole command";
+if (!only || afterKeep.startsWith(only)) {
+  const count = Math.round(runs / 2);
+  const spans: number[] = [];
+  for (let i = 0; i < 5; i++) spans.push((await keeping(head)).took);
+  const span = median(spans);
+  const sum = { kept: 0, before: 0, unnamed: 0, twice: 0, again: 0, lost: 0, both: 0 };
+  for (let i = 0; i < count; i++) {
+    const { said, mine } = await keeping(head, (span * i) / count);
+    const was = keptNow();
+    const whole = [["skills"], ["skills", "update"], add(), ["skills", "remove", "s9"]][i % 4]!;
+    const next = okra(head, whole);
+    const now = keptNow();
+    const named = [naming(said), naming(next.stdout + next.stderr)] as const;
+    const last = okra(head, i % 8 < 4 ? ["skills"] : ["skills", "update"]);
+    const paths = [...new Set([...was, ...now].map(([at]) => at))];
+    sum.kept += paths.length;
+    sum.before += was.length;
+    sum.unnamed += paths.filter((at) => !named.some((n) => n.includes(at))).length;
+    sum.twice += named.filter((n) => new Set(n).size !== n.length).length;
+    // A kill after okra said the names, and before it noted that, says them again.
+    sum.both += paths.filter((at) => named.every((n) => n.includes(at))).length;
+    sum.again += naming(last.stdout + last.stderr).length;
+    const there = new Set([...was, ...files(home)].map(([, text]) => text));
+    // What okra still had to keep of s9 went with it, named, when that was removed.
+    const gone = named[1].filter((at) => at.startsWith(join(skills, "s9/")) && !existsSync(at));
+    sum.lost += Math.max(0, mine.filter((text) => !there.has(text)).length - gone.length);
+  }
+  const good = sum.kept > 0 && !sum.unnamed && !sum.twice && !sum.again && !sum.lost;
+  if (!good) failed++;
+  console.log(
+    `${good ? "ok  " : "FAIL"} ${afterKeep}: ${sum.unnamed} of ${sum.kept} kept files never named (${sum.before} kept before the kill); ${sum.lost} lost, ${sum.twice} runs named one twice, ${sum.again} named again by a third run; ${count} kills over ${span.toFixed(0)} ms, ${sum.both} named by both runs`,
+  );
+}
 if (existsSync(work)) rmSync(work, { recursive: true, force: true });
 console.log(`RACE EXIT: ${failed === 0 ? 0 : 1}`);
 process.exit(failed === 0 ? 0 : 1);
