@@ -34,6 +34,7 @@ const only = arg("case");
 const scratch = process.env.OKRA_PARITY_SCRATCH ?? "/tmp/opencode/linear-port";
 mkdirSync(scratch, { recursive: true });
 const work = mkdtempSync(join(scratch, "race-"));
+process.on("exit", () => rmSync(work, { recursive: true, force: true }));
 const home = join(work, "home");
 const skills = join(home, "skills");
 const cache = join(home, ".cache/repo");
@@ -326,6 +327,11 @@ async function keeping(program: string, ms?: number, linked?: string) {
       }
     }
   const first = performance.now();
+  if (first >= limit) {
+    child.kill("SIGKILL");
+    await ended;
+    throw new Error("okra kept no file that the owner changed");
+  }
   if (ms !== undefined) {
     while (performance.now() < first + ms) {}
     child.kill("SIGKILL");
@@ -593,6 +599,5 @@ if (!only || shut.startsWith(only)) {
   );
   for (const f of faults.slice(0, 8)) console.log(`       ${f.replaceAll(work, "")}`);
 }
-if (existsSync(work)) rmSync(work, { recursive: true, force: true });
 console.log(`RACE EXIT: ${failed === 0 ? 0 : 1}`);
 process.exit(failed === 0 ? 0 : 1);
