@@ -39,6 +39,9 @@ type Ground {
 	Token() string,
 	// Harden asks the disk to keep the file at path through a power cut.
 	Harden(path string),
+	// Fresh makes a new file at path with text in it, and asks the disk to keep
+	// it. Whatever is at path, a link included, is Exists, and is not touched.
+	Fresh(path string, text string) fails fs.NotFound | fs.Denied | fs.Failed | fs.Exists,
 }
 
 // Taking is what asking for a lock gave. Unlockable is a file system with no

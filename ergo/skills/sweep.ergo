@@ -15,9 +15,10 @@ import strings
 // into the skill, and is named. A folder goes only when it is empty, which the
 // host itself decides, so a file added at the last moment stays too.
 //
-// okra writes where a file goes in the room before the file goes there, and drops
-// that record after it has named the file. So the next run names what a killed one
-// kept and did not name.
+// okra writes where a file goes in the room before the file goes beside another,
+// and drops that record after it has named the file. So the next run names what a
+// killed one kept and did not name. Anybody can write in a room, so a record is
+// believed only of a path that okra could have kept something of the room at.
 //
 // What is left open is a program that has one of the known files open from before.
 // From the moment okra removes the file, all that the program writes to it is lost,
@@ -107,7 +108,7 @@ func Parts(s Standing, files []File) []string {
 // put it back, and then still in the room, which stays for the next run to try.
 type Kept { Name string, At string, Stuck bool }
 
-type sweep { dir string, folder string, name string, room string, known Map[string, bool] }
+type sweep { dir string, folder string, name string, room string, known Map[string, bool], recorded []string }
 
 // Finished is what Finish did, for Close.
 type Finished { Kept []Kept, stay []string }
@@ -123,19 +124,16 @@ func Finish(dir string) Finished needs fs.Files | fs.Writes | fs.Entries | stagi
 		case None:
 		case Some[note] as s:
 			let n = s.Value
-			let w = sweep{dir: dir, folder: filepath.Join([]string{dir, n.Name}), name: n.Name, room: room, known: n.Known}
-			for inside in recorded(room) {
-				let at = filepath.Join([]string{dir, inside})
-				if here(at) { kept = kept.Append(Kept{Name: n.Name, At: at, Stuck: false}) }
-			}
+			let w = sweep{dir: dir, folder: filepath.Join([]string{dir, n.Name}), name: n.Name, room: room, known: n.Known, recorded: recorded(room)}
+			for inside in w.recorded { if couldKeep(w, inside) { kept = adding(kept, Kept{Name: n.Name, At: filepath.Join([]string{dir, inside}), Stuck: false}) } }
 			for entry in entriesOf(room) {
 				let path = filepath.Join([]string{room, entry})
-				if path == staging.Note(room) || path == recordAt(room) || (n.Kind == removing && path == formerAt(room)) { continue }
+				if path == staging.Note(room) || isRecord(room, entry) || (n.Kind == removing && path == formerAt(room)) { continue }
 				// A link in the skill's place: it goes, what it leads to stays.
 				if path == formerAt(room) && staging.Ground.Link(path) != None { continue }
-				for k in cleared(w, path, "") { kept = kept.Append(k) }
+				for k in cleared(w, path, "") { kept = adding(kept, k) }
 				if !here(path) { continue }
-				kept = kept.Append(Kept{Name: n.Name, At: path, Stuck: true})
+				kept = adding(kept, Kept{Name: n.Name, At: path, Stuck: true})
 				if !slices.Contains(stay, room) { stay = stay.Append(room) }
 			}
 			if slices.Contains(stay, room) && n.Kind != keeping { rekind(room, n) }
@@ -144,39 +142,131 @@ func Finish(dir string) Finished needs fs.Files | fs.Writes | fs.Entries | stagi
 	Finished{Kept: kept, stay: stay}
 }
 
+// adding is kept with k, once for a path.
+func adding(kept []Kept, k Kept) []Kept { if slices.Any(kept, func(had Kept) bool { had.At == k.At }) { kept } else { kept.Append(k) } }
+
 // Close removes the rooms that Finish emptied. The records go first: a run that
 // ends before that has the next one name the same files again.
 func Close(dir string, f Finished) needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	for room in staging.Rooms(dir) {
-		if !here(recordAt(room)) { continue }
-		tree.File(dir, recordAt(room)) catch {
-		case _:
+		for entry in entriesOf(room) {
+			if !isRecord(room, entry) { continue }
+			tree.File(dir, filepath.Join([]string{room, entry})) catch {
+			case _:
+			}
 		}
 	}
 	staging.ClearBut(dir, f.stay)
 }
 
-// recordAt is the room's list of where in the skills folder its files went, each
-// path before its file. No path has the byte 0, which stands on both sides.
-func recordAt(room string) string { filepath.Join([]string{room, "kept"}) }
+// ---- records
 
-func recorded(room string) []string needs fs.Files {
-	let text = fs.Files.ReadFile(recordAt(room)) catch {
+// A record says where in the skills folder one file goes, between two bytes 0,
+// which no path has. Each is a new file of the room, kept, kept-2 and on, and no
+// record is written to again: so okra never writes to what somebody put there.
+let recordName = "kept"
+
+// recordLimit is more than any record of okra's has.
+let recordLimit = 65536
+
+// isRecord is whether entry has the name of a record and is no folder. A link or
+// a pipe says nothing, and goes with the records.
+func isRecord(room string, entry string) bool needs fs.Files {
+	if !(entry == recordName || (strings.HasPrefix(entry, recordName) && isNumber(entry[len(recordName):]))) { return false }
+	let info = fs.Files.Lstat(filepath.Join([]string{room, entry})) catch {
+	case _:
+		return false
+	}
+	!info.Dir
+}
+
+// isNumber is whether text is a dash and a number, as free gives.
+func isNumber(text string) bool {
+	if len(text) < 2 || text[0] != '-' || text[1] == '0' || text == "-1" { return false }
+	for c in text[1:] { if c < '0' || c > '9' { return false } }
+	true
+}
+
+// recorded is what the records of a room say, whoever wrote them.
+func recorded(room string) []string needs fs.Files | fs.Entries {
+	let mut out = []string{}
+	for entry in entriesOf(room) { if isRecord(room, entry) { for path in pathsIn(filepath.Join([]string{room, entry})) { if path != "" { out = out.Append(path) } } } }
+	out
+}
+
+func pathsIn(record string) []string needs fs.Files | fs.Entries {
+	let seen = fs.Entries.ReadEntry(record) catch {
+	case _:
+		return []string{}
+	}
+	if seen.Kind != fs.FileEntry || seen.Size > recordLimit { return []string{} }
+	let text = fs.Files.ReadFile(record) catch {
 	case _:
 		return []string{}
 	}
 	let paths = strings.Split(text, "\x00")
-	slices.Filter(paths[:len(paths)-1], func(path string) bool { path != "" })
+	paths[:len(paths)-1]
 }
 
-// record is whether the room now says that a file goes to inside.
-func record(room string, inside string) bool needs fs.Writes | staging.Ground {
-	fs.Writes.AppendFile(recordAt(room), "\x00"+inside+"\x00") catch {
+// couldKeep is whether okra could have put a file or link of w's room at inside:
+// in the skill by real folders, or in the skill's own place, with a name on the
+// way that free gives, and not a file that the skill came with. A link there is
+// not followed.
+func couldKeep(w sweep, inside string) bool needs fs.Files | fs.Entries | staging.Ground {
+	let steps = strings.Split(inside, "/")
+	for step in steps { if step == "" || step == "." || step == ".." { return false } }
+	let alone = len(steps) == 1
+	if alone && !strings.HasPrefix(inside, w.name+".kept") { return false }
+	if !alone && steps[0] != w.name { return false }
+	if !slices.Any(if alone { steps } else { steps[1:] }, isAside) { return false }
+	let at = filepath.Join([]string{w.dir, inside})
+	if !tree.Reached(w.dir, at) { return false }
+	let seen = fs.Entries.ReadEntry(at) catch {
 	case _:
 		return false
 	}
-	staging.Ground.Harden(recordAt(room))
-	true
+	let own = strings.Join(steps[1:], "/")
+	match seen.Kind {
+	case fs.FileEntry:
+		let text = fs.Files.ReadFile(at) catch {
+		case _:
+			return true
+		}
+		w.known.Get(digestOf(own, "file", text)) == None
+	case fs.SymlinkEntry:
+		match staging.Ground.Link(at) {
+		case Some[string] as l:
+			w.known.Get(digestOf(own, "link", l.Value)) == None
+		case None:
+			false
+		}
+	case _:
+		false
+	}
+}
+
+// isAside is whether name is one that free makes of another.
+func isAside(name string) bool {
+	let at = strings.LastIndex(name, ".kept")
+	if at < 1 { return false }
+	let rest = name[at+len(".kept"):]
+	rest == "" || isNumber(rest)
+}
+
+// record is whether a record in the room says that a file goes to inside.
+func record(w sweep, inside string) bool needs fs.Files | staging.Ground {
+	if slices.Contains(w.recorded, inside) { return true }
+	// Again when somebody was first to have the name.
+	for _ in 0..3 {
+		staging.Ground.Fresh(free(filepath.Join([]string{w.room, recordName}), "", false), "\x00"+inside+"\x00") catch {
+		case fs.Exists:
+			continue
+		case _:
+			return false
+		}
+		return true
+	}
+	false
 }
 
 // rekind makes a room that stays one that says nothing about the skill any more.
@@ -250,19 +340,21 @@ func alike(path string, text string) bool needs fs.Files | fs.Entries {
 }
 
 // putBeside moves path to where it was in the skill, or beside what is there now.
-// Where okra cannot record that first, the file stays in the room.
+// Beside is recorded first; where okra cannot, the file stays in the room.
 func putBeside(w sweep, path string, inside string) []Kept needs fs.Files | fs.Writes | staging.Ground {
 	let mut at = if inside == "" { w.dir } else { w.folder }
 	let steps = strings.Split(if inside == "" { w.name } else { inside }, "/")
 	let mut to = if inside == "" { "" } else { w.name }
+	let mut aside = false
 	folderBelow(w.dir, at)
 	for i in 0..len(steps) {
 		let last = i == len(steps)-1
-		at = free(filepath.Join([]string{at, steps[i]}), !last)
+		at = free(filepath.Join([]string{at, steps[i]}), ".kept", !last)
+		aside = aside || filepath.Base(at) != steps[i]
 		to = below(to, filepath.Base(at))
 		if !last { folderBelow(w.dir, at) }
 	}
-	if !record(w.room, to) { return []Kept{} }
+	if aside && !record(w, to) { return []Kept{} }
 	let went = moved(w.dir, path, at) catch {
 	case DiskRefused:
 		false
@@ -270,13 +362,13 @@ func putBeside(w sweep, path string, inside string) []Kept needs fs.Files | fs.W
 	if went { []Kept{Kept{Name: w.name, At: at, Stuck: false}} } else { []Kept{} }
 }
 
-// free is path, or the first PATH.kept, PATH.kept-2 and on that nothing has; a
-// real folder will do when folder is true.
-func free(path string, folder bool) string needs fs.Files {
+// free is path, or the first of path with the suffix, and then -2 and on, that
+// nothing has; a real folder will do when folder is true.
+func free(path string, suffix string, folder bool) string needs fs.Files {
 	let mut at = path
 	let mut n = 1
 	for here(at) && !(folder && realFolder(at)) {
-		at = path + ".kept" + (if n == 1 { "" } else { "-\(n)" })
+		at = path + suffix + (if n == 1 { "" } else { "-\(n)" })
 		n = n + 1
 	}
 	at

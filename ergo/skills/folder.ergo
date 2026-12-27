@@ -281,7 +281,7 @@ func formerAt(room string) string { filepath.Join([]string{room, "old"}) }
 
 // metAt is a free name in the room for a folder that somebody made in the
 // skill's place while the skill was out.
-func metAt(room string) string needs fs.Files { free(filepath.Join([]string{room, "met"}), false) }
+func metAt(room string) string needs fs.Files { free(filepath.Join([]string{room, "met"}), ".kept", false) }
 
 func roomFor(dir string, name string) string fails DiskRefused needs fs.Files | fs.Writes | fs.Entries | staging.Ground {
 	staging.Room(dir, strconv.Itoa(int(crc32.Checksum(name)))) catch {

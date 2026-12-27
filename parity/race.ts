@@ -10,12 +10,15 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -41,11 +44,14 @@ function put(path: string, text: string) {
   writeFileSync(path, text);
 }
 const names = Array.from({ length: 10 }, (_, i) => `s${i}`);
+/** Whether each skill comes with a file of its own that is called NAME.kept. */
+let ships = false;
 const sourceOf = (name: string) => join(home, "src", name);
 function sources(version: string) {
   for (const n of names) {
     put(join(sourceOf(n), "SKILL.md"), `---\nname: ${n}\ndescription: d\n---\n${version}\n`);
     for (let k = 1; k < 30; k++) put(join(sourceOf(n), `d${k % 3}/f${k}`), `${version} ${k}`);
+    if (ships) put(join(sourceOf(n), "d2/own.kept"), `${version} own`);
   }
 }
 const add = () => ["skills", "add", ...names.map(sourceOf)];
@@ -288,8 +294,9 @@ const naming = (said: string) => [...said.matchAll(/^Kept (.+?): /gm)].map(([, a
  * An update in which the owner changes three files of each old skill while okra
  * has it out, so okra has 30 to keep. It is killed ms after the first is kept;
  * without ms it ends by itself. The time is from the first keep to the end.
+ * With linked, d1/f1 becomes a link to it in place of a changed file.
  */
-async function keeping(program: string, ms?: number) {
+async function keeping(program: string, ms?: number, linked?: string) {
   fresh();
   const args = update(program);
   const child = spawn(program, args, { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
@@ -308,6 +315,11 @@ async function keeping(program: string, ms?: number) {
       for (const f of ["d0/f3", "d1/f1", "d2/f2"]) {
         const text = `of the owner ${mine.length}`;
         try {
+          if (linked && f === "d1/f1") {
+            rmSync(join(old, f));
+            symlinkSync(linked, join(old, f));
+            continue;
+          }
           writeFileSync(join(old, f), text, { flag: "r+" });
           mine.push(text);
         } catch {}
@@ -355,6 +367,231 @@ if (!only || afterKeep.startsWith(only)) {
   console.log(
     `${good ? "ok  " : "FAIL"} ${afterKeep}: ${sum.unnamed} of ${sum.kept} kept files never named (${sum.before} kept before the kill); ${sum.lost} lost, ${sum.twice} runs named one twice, ${sum.again} named again by a third run; ${count} kills over ${span.toFixed(0)} ms, ${sum.both} named by both runs`,
   );
+}
+// ---- the record of a keep, which anybody can write
+
+const outside = join(home, "outside");
+/** What is at at and below it, links not followed: a line for each. */
+function shape(at: string): string[] {
+  const info = lstatSync(at, { throwIfNoEntry: false });
+  if (!info) return [];
+  if (info.isSymbolicLink()) return [`${at} -> ${readlinkSync(at)}`];
+  if (info.isFile()) return [`${at} = ${readFileSync(at, "utf8")}`];
+  if (!info.isDirectory()) return [`${at} other`];
+  return [`${at}/`, ...readdirSync(at).flatMap((e) => shape(join(at, e)))];
+}
+const twiceIn = (all: string[]) => all.filter((x, i) => all.indexOf(x) !== i);
+/** The paths that the records in okra's rooms hold, a list for each room. */
+function recorded(): string[][] {
+  const area = join(skills, ".okra-staging");
+  if (!existsSync(area)) return [];
+  return readdirSync(area).map((room) =>
+    lstatSync(join(area, room)).isDirectory()
+      ? readdirSync(join(area, room))
+          .filter((e) => /^kept(-\d+)?$/.test(e) && lstatSync(join(area, room, e)).isFile())
+          .flatMap((e) => readFileSync(join(area, room, e), "utf8").split("\0"))
+          .filter(Boolean)
+      : [],
+  );
+}
+
+/** An update killed with files still to keep: a room with three and no record. */
+async function pending() {
+  for (let i = 0; i < 20; i++) {
+    const { said, mine } = await keeping(head, 0);
+    for (const old of olds()) {
+      const room = dirname(old);
+      const three = ["d0/f3", "d1/f1", "d2/f2"].map((f) => join(old, f));
+      const all = three.every((f) => existsSync(f) && mine.includes(readFileSync(f, "utf8")));
+      const name = /name: (\w+)/.exec(readFileSync(join(old, "SKILL.md"), "utf8"))![1]!;
+      if (!all || existsSync(join(room, "kept")) || !existsSync(join(skills, name))) continue;
+      put(join(outside, "secret"), "outside");
+      put(join(outside, "secret.kept"), "outside");
+      return { said, mine, room, name };
+    }
+  }
+  throw new Error("no killed update left a room with files to keep");
+}
+
+/** What is wrong with what okra did and said; mine is the owner's texts. */
+function wrong(before: string, mine: string[], said: string[]): string[] {
+  const out: string[] = [];
+  if (shape(outside).join("\n") !== before) out.push("changed what is outside");
+  const named = said.map(naming);
+  for (const n of named) for (const at of twiceIn(n)) out.push(`named ${at} twice`);
+  const here = new Map(files(skills));
+  for (const at of new Set(named.flat()))
+    if (!mine.includes(here.get(at) ?? "")) out.push(`named ${at}, which it did not keep`);
+  for (const [at, text] of here)
+    if (isKept(at) && mine.includes(text) && !named.flat().includes(at))
+      out.push(`did not name ${at}`);
+  const texts = new Set(here.values());
+  for (const text of mine) if (!texts.has(text)) out.push(`lost ${text}`);
+  return out;
+}
+
+const whole = (i: number) => [["skills"], ["skills", "update"], add()][i % 3]!;
+const saying = (args: string[]) => {
+  const r = spawnSync(head, args, { env, cwd: home, encoding: "utf8", timeout: 10_000 });
+  return r.stdout + r.stderr + (r.signal ? "\nKept nothing, hung: " : "");
+};
+type Planted = { room: string; name: string; mine: string[] };
+async function row(name: string, plants: Record<string, (p: Planted) => void>) {
+  if (only && !name.startsWith(only)) return;
+  const faults: string[] = [];
+  let i = 0;
+  for (const [what, plant] of Object.entries(plants)) {
+    const p = await pending();
+    plant(p);
+    const before = shape(outside).join("\n");
+    const args = whole(i++);
+    faults.push(...wrong(before, p.mine, [p.said, saying(args)]).map((f) => `${what}: ${f}`));
+    if (naming(saying(["skills"])).length) faults.push(`${what}: named again by the next run`);
+  }
+  if (faults.length) failed++;
+  console.log(`${faults.length ? "FAIL" : "ok  "} ${name}: ${i} records, ${faults.length} faults`);
+  for (const f of faults.slice(0, 40))
+    console.log(`       ${JSON.stringify(f.replaceAll(work, ""))}`);
+}
+
+const kept = (p: Planted) => join(p.room, "kept");
+await row("a record that is no file of okra's", {
+  "a link to a file": (p) => symlinkSync(join(outside, "secret"), kept(p)),
+  "a link to nothing": (p) => symlinkSync(join(outside, "new"), kept(p)),
+  "a link to a folder": (p) => symlinkSync(outside, kept(p)),
+  "a second name of a file": (p) => linkSync(join(outside, "secret"), kept(p)),
+  "a pipe": (p) => void spawnSync("/usr/bin/mkfifo", [kept(p)]),
+  "a folder": (p) => {
+    p.mine.push("of the owner in a folder");
+    put(join(kept(p), "deep/x"), "of the owner in a folder");
+  },
+  "links under the next names too": (p) => {
+    for (const n of ["", "-2", "-3", "-4"]) symlinkSync(join(outside, "secret"), kept(p) + n);
+  },
+});
+
+ships = true;
+const holding = (path: (p: Planted) => string) => (p: Planted) => {
+  const other = names.find((n) => n !== p.name)!;
+  symlinkSync(outside, join(skills, "linked"));
+  symlinkSync(outside, join(skills, p.name, "out"));
+  mkdirSync(join(skills, p.name, "folder.kept"));
+  put(join(skills, other, "other.kept"), "of another skill");
+  writeFileSync(kept(p), Buffer.from(`\0${path(p)}\0`, "latin1"));
+};
+await row("a record that names what okra did not keep", {
+  "a path that leaves": holding(() => "../outside/secret.kept"),
+  "a path that leaves later": holding((p) => `${p.name}/../../outside/secret.kept`),
+  "a path from the root": holding(() => join(outside, "secret.kept")),
+  "the lock": holding(() => ".skill-lock.json"),
+  "the skills folder": holding(() => "."),
+  "the skill": holding((p) => p.name),
+  "a file of the skill": holding((p) => `${p.name}/SKILL.md`),
+  "a file the skill has called .kept": holding((p) => `${p.name}/d2/own.kept`),
+  "a folder called .kept": holding((p) => `${p.name}/folder.kept`),
+  "a file in another skill": holding((p) => `${names.find((n) => n !== p.name)}/other.kept`),
+  "a skill that is a link": holding(() => "linked/secret.kept"),
+  "a folder that is a link": holding((p) => `${p.name}/out/secret.kept`),
+  "bytes that are no text": holding((p) => `\xff\xfe\0${p.name}\0\x01\0${p.name}/d1\0\xc3`),
+  "a path cut short": (p) => writeFileSync(kept(p), `\0${p.name}/d1/f1.k`),
+});
+ships = false;
+
+const doubled = (times: number) => (p: Planted) => {
+  p.mine.push("of the owner, kept before");
+  put(join(skills, p.name, "d0/f6.kept"), "of the owner, kept before");
+  writeFileSync(kept(p), `\0${p.name}/d0/f6.kept\0`.repeat(times));
+};
+await row("a kept file is named once by a record", {
+  "that holds it once": doubled(1),
+  "that holds it twice": doubled(2),
+  "that holds it nine times": doubled(9),
+});
+
+const twoKills = "two kills after a keep, then one whole command";
+if (!only || twoKills.startsWith(only)) {
+  const count = Math.round(runs / 2);
+  const spans: number[] = [];
+  for (let i = 0; i < 5; i++) {
+    await pending();
+    const from = performance.now();
+    saying(["skills"]);
+    spans.push(performance.now() - from);
+  }
+  const span = median(spans);
+  let found = 0;
+  let again = 0;
+  const faults: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const { said, mine } = await keeping(head, (span * i) / count);
+    const second = spawn(head, whole(i), { env, cwd: home, stdio: ["ignore", "pipe", "pipe"] });
+    let says = "";
+    second.stdout.on("data", (d) => (says += d));
+    second.stderr.on("data", (d) => (says += d));
+    const ended = new Promise<void>((done) => second.once("close", () => done()));
+    await Bun.sleep(span * ((i * 0.618034) % 1));
+    second.kill("SIGKILL");
+    await ended;
+    again += recorded().filter((r) => twiceIn(r).length).length;
+    faults.push(...wrong("", mine, [said, says, saying(whole(i + (i % 2)))]));
+    found += keptNow().length;
+  }
+  if (faults.length || again || !found) failed++;
+  console.log(
+    `${faults.length || again || !found ? "FAIL" : "ok  "} ${twoKills}: ${faults.length} faults over ${found} kept files, ${again} rooms with a path recorded twice; ${count} pairs of kills over ${span.toFixed(0)} ms`,
+  );
+  for (const f of faults.slice(0, 5)) console.log(`       ${f.replaceAll(work, "")}`);
+}
+
+const keptLink = "a kept link is named after a kill, and not followed";
+if (!only || keptLink.startsWith(only)) {
+  const count = Math.round(runs / 10);
+  const to = join(work, "secret");
+  const sum = { links: 0, before: 0, wrong: 0 };
+  for (let i = 0; i < count; i++) {
+    writeFileSync(to, "outside");
+    const { said } = await keeping(head, i % 4, to);
+    const isLink = (n: string) =>
+      lstatSync(join(skills, n, "d1/f1.kept"), { throwIfNoEntry: false })?.isSymbolicLink();
+    sum.before += names.filter(isLink).length;
+    const named = [...naming(said), ...naming(saying(whole(i))), ...naming(saying(["skills"]))];
+    for (const n of names.filter(isLink)) {
+      sum.links++;
+      if (named.filter((at) => at === join(skills, n, "d1/f1.kept")).length !== 1) sum.wrong++;
+    }
+    if (readFileSync(to, "utf8") !== "outside" || named.includes(to)) sum.wrong++;
+  }
+  const good = sum.before > 0 && !sum.wrong;
+  if (!good) failed++;
+  console.log(
+    `${good ? "ok  " : "FAIL"} ${keptLink}: ${sum.wrong} faults over ${sum.links} kept links (${sum.before} kept before the kill); ${count} kills`,
+  );
+}
+
+const shut = "a room that stays read-only is named once by a run";
+if (!only || shut.startsWith(only)) {
+  const faults: string[] = [];
+  let left = 0;
+  for (const args of [["skills"], ["skills", "update"], add(), ["skills", "update", "--force"]]) {
+    const { said, mine, room } = await pending();
+    chmodSync(room, 0o500);
+    const says = saying(args);
+    if (existsSync(room)) chmodSync(room, 0o700);
+    const lines = says.split("\n").filter((l) => l.startsWith("Left at "));
+    left += new Set(lines).size;
+    for (const l of twiceIn(lines)) faults.push(`${args[1] ?? "list"}: ${l}`);
+    if (args[2] !== "--force")
+      faults.push(
+        ...wrong("", mine, [said, says, saying(["skills"])]).filter(
+          (f) => f !== "changed what is outside",
+        ),
+      );
+  }
+  if (faults.length || !left) failed++;
+  console.log(
+    `${faults.length || !left ? "FAIL" : "ok  "} ${shut}: ${faults.length} faults, ${left} places named`,
+  );
+  for (const f of faults.slice(0, 8)) console.log(`       ${f.replaceAll(work, "")}`);
 }
 if (existsSync(work)) rmSync(work, { recursive: true, force: true });
 console.log(`RACE EXIT: ${failed === 0 ? 0 : 1}`);

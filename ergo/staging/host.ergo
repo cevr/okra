@@ -21,6 +21,14 @@ func Harden(h Host, path string) {
 	}
 }
 
+func Fresh(h Host, path string, text string) fails fs.NotFound | fs.Denied | fs.Failed | fs.Exists {
+	let file = try h.host.CreateNew(path, fs.Private())
+	try file.Write(text)
+	file.Sync() catch {
+	case _:
+	}
+}
+
 func Link(h Host, path string) Option[string] {
 	let there = fs.IsLink(h.host, path) catch {
 	case _:
@@ -64,6 +72,13 @@ func Token(t Ties) string {
 }
 
 func Harden(_ Ties, _ string) {}
+
+func Fresh(t Ties, path string, text string) fails fs.Exists {
+	if t.made.Get().Get(path) != None { return fs.Exists{Path: path} }
+	let mut next = t.made.Get()
+	next[path] = text
+	t.made.Set(next)
+}
 
 func Link(t Ties, path string) Option[string] { t.made.Get().Get(path) }
 

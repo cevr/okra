@@ -184,8 +184,8 @@ const mutants: Mutant[] = [
   {
     name: "old-skill-goes-whole",
     file: "skills/sweep.ergo",
-    from: "path == recordAt(room) || (n.Kind == removing && path == formerAt(room))",
-    to: "path == recordAt(room) || path == formerAt(room)",
+    from: "isRecord(room, entry) || (n.Kind == removing && path == formerAt(room))",
+    to: "isRecord(room, entry) || path == formerAt(room)",
     guard: "race",
     fails: "update, file added",
   },
@@ -200,10 +200,18 @@ const mutants: Mutant[] = [
   {
     name: "keep-goes-unrecorded",
     file: "skills/sweep.ergo",
-    from: "\tif !record(w.room, to) { return []Kept{} }\n",
+    from: "\tif aside && !record(w, to) { return []Kept{} }\n",
     to: "",
     guard: "race",
     fails: "update killed after a keep, then one whole command",
+  },
+  {
+    name: "record-is-believed",
+    file: "skills/sweep.ergo",
+    from: "if couldKeep(w, inside) {",
+    to: "if here(filepath.Join([]string{dir, inside})) {",
+    guard: "race",
+    fails: "a record that names what okra did not keep",
   },
   {
     name: "written-to-since-it-was-read",

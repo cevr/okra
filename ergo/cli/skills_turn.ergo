@@ -5,6 +5,7 @@ import okraport/staging
 import os
 import scope
 import signal
+import slices
 import strings
 import time
 
@@ -100,8 +101,16 @@ func saveOrUndo(setup SkillsSetup, l skills.Lock) fails skills.Failed needs skil
 // okra was replacing it.
 func finish(setup SkillsSetup) needs fs.Files | fs.Writes | fs.Entries | staging.Ground | io.Stderr {
 	let done = skills.Finish(setup.Dir)
-	for k in done.Kept { io.Stderr.Eprintln(if k.Stuck { "Left at " + k.At + ": added or changed in " + k.Name + " while okra replaced it, and okra could not put it back" } else { "Kept " + k.At + ": added or changed in " + k.Name + " while okra replaced it" }) }
+	for k in done.Kept { tell(setup, if k.Stuck { "Left at " + k.At + ": added or changed in " + k.Name + " while okra replaced it, and okra could not put it back" } else { "Kept " + k.At + ": added or changed in " + k.Name + " while okra replaced it" }) }
 	skills.Close(setup.Dir, done)
+}
+
+// tell prints a line that this run has not printed yet: a room that stays is
+// looked at again by the same run.
+func tell(setup SkillsSetup, line string) needs io.Stderr {
+	if slices.Contains(setup.Told.Get(), line) { return }
+	setup.Told.Update(func(had []string) []string { had.Append(line) })
+	io.Stderr.Eprintln(line)
 }
 
 // sayDropped names what replacing a skill on purpose takes away.

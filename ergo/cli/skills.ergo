@@ -12,6 +12,7 @@ import okraport/staging
 import okraport/workdir
 import prompt
 import strings
+import sync
 import tasks
 import term
 import time
@@ -22,7 +23,8 @@ type SkillsCommand = ListSkills{} | SearchSkills{Query string} | AddSkills{Sourc
 // SkillsSetup is what main decides for the skills commands: the skills
 // folder, HOME as the reference reads it, the GitHub transport and the
 // search URL rewrites (none in production).
-type SkillsSetup { Dir string, Home string, Hub github.Hub, Search []skillsh.Rewrite }
+// Told is the lines about kept files that this run has printed.
+type SkillsSetup { Dir string, Home string, Hub github.Hub, Search []skillsh.Rewrite, Told sync.Ref[[]string] }
 
 // RunSkills runs one skills command.
 func RunSkills(c SkillsCommand, setup SkillsSetup) fails skills.Failed | skills.DiskRefused | prompt.NotInteractive | prompt.Cancelled | io.ReadFailed | os.Exit needs skills.Locks | fs.Files | fs.Writes | fs.Entries | staging.Ground | http.Network | exec.Runner | Scheduler | time.Clock | os.Process | io.Stdout | io.Stderr | term.Terminal | Ambient {

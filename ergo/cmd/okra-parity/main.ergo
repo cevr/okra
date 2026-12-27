@@ -24,6 +24,7 @@ import os
 import rand
 import strconv
 import strings
+import sync
 import term
 import time
 import tz
@@ -85,7 +86,7 @@ func main() fails os.Exit needs Ambient {
 		github.Rewrite{From: "https://api.github.com/", To: origin + "/api/"},
 		github.Rewrite{From: "https://raw.githubusercontent.com/", To: origin + "/raw/"},
 	}, process.Getenv("GITHUB_TOKEN"))
-	let kit = cli.SkillsSetup{Dir: skillfile.Dir(process.Getenv("SKILLS_DIR"), home), Home: homeText, Hub: hub, Search: []skillsh.Rewrite{skillsh.Rewrite{From: "https://skills.sh/", To: origin + "/search/"}}}
+	let kit = cli.SkillsSetup{Dir: skillfile.Dir(process.Getenv("SKILLS_DIR"), home), Home: homeText, Hub: hub, Search: []skillsh.Rewrite{skillsh.Rewrite{From: "https://skills.sh/", To: origin + "/search/"}}, Told: sync.NewRef[[]string]([]string{})}
 	let tasks = taskfile.New(host, saved, filepath.Join([]string{homeText, ".okra", "schedule", "tasks"}))
 	let runner = exec.NewHost().InheritEnv(process.Environ())
 	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))

@@ -22,6 +22,7 @@ import okraport/schedule
 import okraport/taskfile
 import os
 import rand
+import sync
 import term
 import time
 import tz
@@ -54,7 +55,7 @@ func main() fails os.Exit needs Ambient {
 	case Some[string] as h:
 		h.Value
 	}
-	let kit = cli.SkillsSetup{Dir: skillfile.Dir(process.Getenv("SKILLS_DIR"), home), Home: homeText, Hub: github.New([]github.Rewrite{}, process.Getenv("GITHUB_TOKEN")), Search: []skillsh.Rewrite{}}
+	let kit = cli.SkillsSetup{Dir: skillfile.Dir(process.Getenv("SKILLS_DIR"), home), Home: homeText, Hub: github.New([]github.Rewrite{}, process.Getenv("GITHUB_TOKEN")), Search: []skillsh.Rewrite{}, Told: sync.NewRef[[]string]([]string{})}
 	let tasks = taskfile.New(host, saved, filepath.Join([]string{homeText, ".okra", "schedule", "tasks"}))
 	let runner = exec.NewHost().InheritEnv(process.Environ())
 	let narrator = cli.NewNarrator(io.NewErrors(), cli.IsToolServer(process.Args()))
