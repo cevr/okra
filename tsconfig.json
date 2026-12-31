@@ -13,6 +13,6 @@
     "noEmit": true,
     "types": ["bun"]
   },
-  "include": ["parity/**/*.ts", "scripts/**/*.ts"],
+  "include": ["bench/**/*.ts", "parity/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", "bin", "npm"]
 }

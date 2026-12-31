@@ -87,5 +87,11 @@ The parity suites run the binary against offline fakes (registries, GitHub,
 model APIs, agents, launchctl). The expected output is the TypeScript CLI's,
 recorded before its source was removed (`parity/frozen`).
 
+`bun run bench` measures the commands of daily use, offline: instructions, peak
+memory, allocations, start time and binary size ([bench/README.md](bench/README.md)).
+`bun bench/check.ts` exits 1 when one is worse than its limit in
+`bench/budgets.json`. Run it on an Apple silicon Mac before a change to `ergo/`
+lands: CI runs it too, but a Linux runner holds only the sizes of the binaries.
+
 CI (`.github/workflows/ci.yml`) builds the pinned compiler and runs every parity
 suite; the release workflow builds the binaries on Linux and macOS runners.

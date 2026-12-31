@@ -29,6 +29,7 @@
   "scripts": {
     "build": "bun scripts/build.ts",
     "dev": "bun scripts/build.ts && ./bin/okra",
+    "bench": "bun bench/run.ts",
     "typecheck": "tsgo --noEmit",
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",

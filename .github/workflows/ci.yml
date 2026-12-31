@@ -102,6 +102,9 @@ jobs:
       - name: Build the program and its offline parity entry
         run: bun scripts/build.ts
 
+      - name: Sizes within bench/budgets.json
+        run: bun bench/check.ts
+
       - name: Format, check and test the Ergo packages
         run: |
           for file in $(git ls-files 'ergo/*.ergo'); do "$ERGO" fmt --check "$file" > /dev/null; done
