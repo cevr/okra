@@ -8,309 +8,309 @@
   "commands": {
     "version-on-path": {
       "instructions": {
-        "measured": 71342306,
+        "measured": 71281238,
         "limit": 72092517
       },
       "peak": {
-        "measured": 5128840,
-        "limit": 5276344
+        "measured": 5030536,
+        "limit": 5161608
       }
     },
     "version": {
       "instructions": {
-        "measured": 42345284,
-        "limit": 42786634
+        "measured": 42026008,
+        "limit": 42656292
       },
       "peak": {
-        "measured": 5194376,
-        "limit": 5276344
+        "measured": 5046920,
+        "limit": 5178040
       },
       "allocations": {
         "measured": 808,
         "limit": 814
       },
       "bytes": {
-        "measured": 17097584,
-        "limit": 17102936
+        "measured": 17096624,
+        "limit": 17101944
       }
     },
     "help": {
       "instructions": {
-        "measured": 42382123,
+        "measured": 42134042,
         "limit": 42713279
       },
       "peak": {
-        "measured": 5210784,
-        "limit": 5358192
+        "measured": 5096072,
+        "limit": 5259960
       },
       "allocations": {
         "measured": 853,
         "limit": 853
       },
       "bytes": {
-        "measured": 17104688,
+        "measured": 17103728,
         "limit": 17104720
       }
     },
     "unknown": {
       "instructions": {
-        "measured": 42469263,
-        "limit": 42752593
+        "measured": 42136990,
+        "limit": 42737051
       },
       "peak": {
-        "measured": 5243528,
-        "limit": 5358216
+        "measured": 5096048,
+        "limit": 5210832
       },
       "allocations": {
         "measured": 874,
         "limit": 880
       },
       "bytes": {
-        "measured": 17107496,
-        "limit": 17112848
+        "measured": 17106536,
+        "limit": 17111888
       }
     },
     "how": {
       "instructions": {
-        "measured": 42440794,
+        "measured": 42047391,
         "limit": 42768817
       },
       "peak": {
-        "measured": 5161632,
-        "limit": 5358216
+        "measured": 5063304,
+        "limit": 5210736
       },
       "allocations": {
         "measured": 833,
         "limit": 839
       },
       "bytes": {
-        "measured": 17105920,
-        "limit": 17111240
+        "measured": 17104960,
+        "limit": 17110280
       }
     },
     "repo-path": {
       "instructions": {
-        "measured": 46690858,
-        "limit": 47154647
+        "measured": 46279198,
+        "limit": 46941990
       },
       "peak": {
-        "measured": 5669512,
-        "limit": 5784224
+        "measured": 5538464,
+        "limit": 5669512
       },
       "allocations": {
         "measured": 7308,
         "limit": 7308
       },
       "bytes": {
-        "measured": 17563832,
+        "measured": 17562872,
         "limit": 17563864
       }
     },
     "repo-fetch": {
       "instructions": {
-        "measured": 98766493,
-        "limit": 101790678
+        "measured": 96816319,
+        "limit": 98484530
       },
       "peak": {
-        "measured": 8241872,
-        "limit": 8389280
+        "measured": 7897784,
+        "limit": 8290976
       },
       "allocations": {
-        "measured": 26052,
+        "measured": 26056,
         "limit": 26057
       },
       "bytes": {
-        "measured": 19319992,
-        "limit": 19320968
+        "measured": 19277192,
+        "limit": 19281352
       }
     },
     "repo-list": {
       "instructions": {
-        "measured": 62160191,
+        "measured": 61370189,
         "limit": 63085454
       },
       "peak": {
-        "measured": 12173960,
-        "limit": 12288696
+        "measured": 12059272,
+        "limit": 12206776
       },
       "allocations": {
         "measured": 14281,
         "limit": 14281
       },
       "bytes": {
-        "measured": 23830992,
+        "measured": 23830032,
         "limit": 23830992
       }
     },
     "repo-list-2000": {
       "instructions": {
-        "measured": 525456321,
+        "measured": 525352306,
         "limit": 534820638
       },
       "peak": {
-        "measured": 56836792,
+        "measured": 56623800,
         "limit": 57197240
       },
       "allocations": {
         "measured": 143496,
-        "limit": 143518
+        "limit": 143516
       },
       "bytes": {
-        "measured": 619164792,
-        "limit": 619185864
+        "measured": 619163784,
+        "limit": 619170352
       }
     },
     "repo-clean-dry": {
       "instructions": {
-        "measured": 48962484,
-        "limit": 49581199
+        "measured": 48533200,
+        "limit": 49531512
       },
       "peak": {
-        "measured": 5800584,
-        "limit": 5915272
+        "measured": 5669560,
+        "limit": 5833352
       },
       "allocations": {
         "measured": 8074,
-        "limit": 8080
+        "limit": 8078
       },
       "bytes": {
-        "measured": 17669472,
-        "limit": 17674792
+        "measured": 17668512,
+        "limit": 17673624
       }
     },
     "skills-add": {
       "instructions": {
-        "measured": 244018198,
-        "limit": 252722353
+        "measured": 218228538,
+        "limit": 225739528
       },
       "peak": {
-        "measured": 8831624,
+        "measured": 8651400,
         "limit": 8897184
       },
       "allocations": {
-        "measured": 7579,
-        "limit": 7652
+        "measured": 7565,
+        "limit": 7605
       },
       "bytes": {
-        "measured": 18794440,
+        "measured": 18786784,
         "limit": 18801328
       }
     },
     "skills-remove": {
       "instructions": {
-        "measured": 88069274,
-        "limit": 88717217
+        "measured": 83173974,
+        "limit": 84115711
       },
       "peak": {
-        "measured": 6701728,
-        "limit": 6832824
+        "measured": 6488736,
+        "limit": 6767216
       },
       "allocations": {
         "measured": 6223,
         "limit": 6228
       },
       "bytes": {
-        "measured": 18041456,
-        "limit": 18046600
+        "measured": 18040496,
+        "limit": 18045816
       }
     },
     "skills-update-dry": {
       "instructions": {
-        "measured": 288845761,
-        "limit": 301909362
+        "measured": 282496183,
+        "limit": 292096389
       },
       "peak": {
-        "measured": 26821280,
+        "measured": 26477264,
         "limit": 27099832
       },
       "allocations": {
-        "measured": 94851,
-        "limit": 96174
+        "measured": 94667,
+        "limit": 95294
       },
       "bytes": {
-        "measured": 33082520,
-        "limit": 33405744
+        "measured": 33041448,
+        "limit": 33228960
       }
     },
     "keys-get": {
       "instructions": {
-        "measured": 42745550,
+        "measured": 42358794,
         "limit": 43070102
       },
       "peak": {
-        "measured": 5177992,
-        "limit": 5325496
+        "measured": 5079688,
+        "limit": 5177992
       },
       "allocations": {
         "measured": 871,
         "limit": 871
       },
       "bytes": {
-        "measured": 17103664,
+        "measured": 17102704,
         "limit": 17103696
       }
     },
     "schedule-list": {
       "instructions": {
-        "measured": 46098737,
-        "limit": 46502575
+        "measured": 45575011,
+        "limit": 46427597
       },
       "peak": {
-        "measured": 5341856,
-        "limit": 5522032
+        "measured": 5194400,
+        "limit": 5374600
       },
       "allocations": {
         "measured": 2531,
         "limit": 2537
       },
       "bytes": {
-        "measured": 17219896,
-        "limit": 17225200
+        "measured": 17218936,
+        "limit": 17224256
       }
     },
     "schedule-logs": {
       "instructions": {
-        "measured": 43002924,
+        "measured": 42718089,
         "limit": 43349017
       },
       "peak": {
-        "measured": 5259912,
-        "limit": 5391008
+        "measured": 5128840,
+        "limit": 5292728
       },
       "allocations": {
         "measured": 895,
         "limit": 895
       },
       "bytes": {
-        "measured": 17155976,
+        "measured": 17155016,
         "limit": 17156008
       }
     },
     "counsel-dry": {
       "instructions": {
-        "measured": 42937107,
+        "measured": 42568903,
         "limit": 43208980
       },
       "peak": {
-        "measured": 5178016,
-        "limit": 5358240
+        "measured": 5063304,
+        "limit": 5227144
       },
       "allocations": {
-        "measured": 935,
+        "measured": 934,
         "limit": 937
       },
       "bytes": {
-        "measured": 17117216,
+        "measured": 17115536,
         "limit": 17117248
       }
     },
     "mcp": {
       "instructions": {
-        "measured": 47138098,
-        "limit": 47499561
+        "measured": 46689348,
+        "limit": 47438413
       },
       "peak": {
-        "measured": 5833352,
+        "measured": 5718664,
         "limit": 5898936
       },
       "allocations": {
@@ -318,7 +318,7 @@
         "limit": 7616
       },
       "bytes": {
-        "measured": 17671264,
+        "measured": 17670304,
         "limit": 17671264
       }
     }

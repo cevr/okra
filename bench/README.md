@@ -20,11 +20,15 @@ pinned Ergo compiler as `ERGO` or `ergo` on PATH.
 
 ## The readings
 
-A series is 40 runs. Load only adds instructions and time, so those are the least of the 40. The
-peak also moves with how the runtime's threads fall, in pages of 16 KB, so it is the value a quarter
-of the way up, which one lucky run does not set. Over 12 series of unchanged code on a Mac in use,
-the instructions of a command differed by 0.2 to 2.3% and its peak by up to 2.8%. The least peak of
-the 40 is about as steady: it differed by up to 2.3%.
+A series is 40 runs, and each number is the least of the 40. Load adds instructions and time. It also
+raises the peak of most runs, but hardly that of the least one. On a busy Mac (load 19 to 26), in 12
+series of `repo-list-2000`, the value a quarter of the way up was 57.1 to 58.2 MB, against 56.8 MB
+when the Mac was quieter. The least was 56.5 to 57.0 MB, but for one series of 57.6.
+
+The numbers follow the length of the paths and variables okra is given, so the bench gives it its
+own: a scratch folder whose path is always 114 bytes long, and a fixed PATH. The caller's PATH once
+went through, and one 60 bytes longer added 128 bytes to a command. `bun bench/place.ts` exits 1
+when the checkout's place, PATH, TMPDIR or other variables change a command's allocated bytes.
 
 ## The budgets
 

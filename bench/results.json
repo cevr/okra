@@ -7,284 +7,284 @@
   "commands": {
     "empty-c": {
       "okra": {
-        "instructions": 8353388,
-        "peak": 1278360,
-        "cpu_us": 725,
-        "wall_us": 1194
+        "instructions": 8199005,
+        "peak": 1261952,
+        "cpu_us": 783,
+        "wall_us": 1305
       }
     },
     "version-on-path": {
       "okra": {
-        "instructions": 71292423,
-        "peak": 5096096,
-        "cpu_us": 8266,
-        "wall_us": 19924
+        "instructions": 71162668,
+        "peak": 5046920,
+        "cpu_us": 8506,
+        "wall_us": 20927
       }
     },
     "version": {
       "okra": {
-        "instructions": 42302467,
-        "peak": 5145224,
-        "cpu_us": 4247,
-        "wall_us": 5958,
+        "instructions": 42241315,
+        "peak": 5063304,
+        "cpu_us": 4621,
+        "wall_us": 6253,
         "allocations": 808,
-        "bytes": 17098096
+        "bytes": 17096624
       },
-      "typescript": {
-        "instructions": 2720175867,
-        "peak": 88064840,
-        "cpu_us": 330141,
-        "wall_us": 205317
+      "old": {
+        "instructions": 2758330180,
+        "peak": 85984120,
+        "cpu_us": 340176,
+        "wall_us": 213773
       }
     },
     "help": {
       "okra": {
-        "instructions": 42254563,
-        "peak": 5210760,
-        "cpu_us": 4301,
-        "wall_us": 5939,
+        "instructions": 42352219,
+        "peak": 5096048,
+        "cpu_us": 4218,
+        "wall_us": 5957,
         "allocations": 853,
-        "bytes": 17105200
+        "bytes": 17103728
       },
-      "typescript": {
-        "instructions": 2761113461,
-        "peak": 88425264,
-        "cpu_us": 337487,
-        "wall_us": 204359
+      "old": {
+        "instructions": 2765272779,
+        "peak": 81888096,
+        "cpu_us": 339070,
+        "wall_us": 211530
       }
     },
     "unknown": {
       "okra": {
-        "instructions": 42530853,
-        "peak": 5276296,
-        "cpu_us": 4456,
-        "wall_us": 6024,
+        "instructions": 42330840,
+        "peak": 5112456,
+        "cpu_us": 4873,
+        "wall_us": 6658,
         "allocations": 874,
-        "bytes": 17108008
+        "bytes": 17106536
       },
-      "typescript": {
-        "instructions": 2780685264,
-        "peak": 89588552,
-        "cpu_us": 335012,
-        "wall_us": 204786
+      "old": {
+        "instructions": 2784683634,
+        "peak": 81593184,
+        "cpu_us": 352923,
+        "wall_us": 227848
       }
     },
     "how": {
       "okra": {
-        "instructions": 42510043,
-        "peak": 5177992,
-        "cpu_us": 4733,
-        "wall_us": 6400,
+        "instructions": 42432534,
+        "peak": 5096072,
+        "cpu_us": 4161,
+        "wall_us": 5661,
         "allocations": 833,
-        "bytes": 17106432
+        "bytes": 17104960
       },
-      "typescript": {
-        "instructions": 2766630636,
-        "peak": 87671624,
-        "cpu_us": 342732,
-        "wall_us": 209485
+      "old": {
+        "instructions": 2780985047,
+        "peak": 81986352,
+        "cpu_us": 345204,
+        "wall_us": 217332
       }
     },
     "repo-path": {
       "okra": {
-        "instructions": 46880022,
-        "peak": 5718688,
-        "cpu_us": 4649,
-        "wall_us": 6175,
+        "instructions": 46612463,
+        "peak": 5571208,
+        "cpu_us": 5147,
+        "wall_us": 6873,
         "allocations": 7308,
-        "bytes": 17564344
+        "bytes": 17562872
       },
-      "typescript": {
-        "instructions": 2923761909,
-        "peak": 88703792,
-        "cpu_us": 366700,
-        "wall_us": 218173
+      "old": {
+        "instructions": 2944152036,
+        "peak": 81986400,
+        "cpu_us": 370851,
+        "wall_us": 228842
       }
     },
     "repo-fetch": {
       "okra": {
-        "instructions": 96845506,
-        "peak": 8209104,
-        "cpu_us": 11630,
-        "wall_us": 103679,
-        "allocations": 26048,
-        "bytes": 19330536
+        "instructions": 95290661,
+        "peak": 7832272,
+        "cpu_us": 12187,
+        "wall_us": 107431,
+        "allocations": 26056,
+        "bytes": 19277544
       },
-      "typescript": {
-        "instructions": 3117871902,
-        "peak": 90964832,
-        "cpu_us": 395223,
-        "wall_us": 322909
+      "old": {
+        "instructions": 3101139953,
+        "peak": 76923696,
+        "cpu_us": 431237,
+        "wall_us": 344214
       }
     },
     "repo-list": {
       "okra": {
-        "instructions": 62135032,
-        "peak": 12206752,
-        "cpu_us": 5388,
-        "wall_us": 6921,
+        "instructions": 61961700,
+        "peak": 12026528,
+        "cpu_us": 6458,
+        "wall_us": 8188,
         "allocations": 14281,
-        "bytes": 23831504
+        "bytes": 23830032
       },
-      "typescript": {
-        "instructions": 2943610325,
-        "peak": 90768200,
-        "cpu_us": 354389,
-        "wall_us": 212793
+      "old": {
+        "instructions": 2946132653,
+        "peak": 83149664,
+        "cpu_us": 380043,
+        "wall_us": 227445
       }
     },
     "repo-list-2000": {
       "okra": {
-        "instructions": 522442021,
-        "peak": 56705720,
-        "cpu_us": 47545,
-        "wall_us": 42370,
-        "allocations": 143494,
-        "bytes": 619165128
+        "instructions": 525058331,
+        "peak": 56623800,
+        "cpu_us": 50973,
+        "wall_us": 45184,
+        "allocations": 143496,
+        "bytes": 619163800
       },
-      "typescript": {
-        "instructions": 3078920382,
-        "peak": 92308344,
-        "cpu_us": 386259,
-        "wall_us": 224188
+      "old": {
+        "instructions": 3082124938,
+        "peak": 91194208,
+        "cpu_us": 384344,
+        "wall_us": 240331
       }
     },
     "repo-clean-dry": {
       "okra": {
-        "instructions": 49041173,
-        "peak": 5784224,
-        "cpu_us": 4748,
-        "wall_us": 6352,
+        "instructions": 48827438,
+        "peak": 5702280,
+        "cpu_us": 5245,
+        "wall_us": 6960,
         "allocations": 8074,
-        "bytes": 17669984
+        "bytes": 17668512
       },
-      "typescript": {
-        "instructions": 2978510533,
-        "peak": 89572120,
-        "cpu_us": 366833,
-        "wall_us": 214348
+      "old": {
+        "instructions": 2971697771,
+        "peak": 82805600,
+        "cpu_us": 358616,
+        "wall_us": 223582
       }
     },
     "skills-add": {
       "okra": {
-        "instructions": 246550374,
-        "peak": 8831648,
-        "cpu_us": 29339,
-        "wall_us": 20413,
-        "allocations": 7572,
-        "bytes": 18794320
+        "instructions": 222495809,
+        "peak": 8684168,
+        "cpu_us": 27206,
+        "wall_us": 18370,
+        "allocations": 7570,
+        "bytes": 18787568
       },
-      "typescript": {
-        "instructions": 3407342091,
-        "peak": 93045600,
-        "cpu_us": 469584,
-        "wall_us": 237936
+      "old": {
+        "instructions": 3363544399,
+        "peak": 87671648,
+        "cpu_us": 468116,
+        "wall_us": 248568
       }
     },
     "skills-remove": {
       "okra": {
-        "instructions": 87740291,
-        "peak": 6718112,
-        "cpu_us": 8725,
-        "wall_us": 21160,
+        "instructions": 83428520,
+        "peak": 6537888,
+        "cpu_us": 8994,
+        "wall_us": 21852,
         "allocations": 6223,
-        "bytes": 18041968
+        "bytes": 18040496
       },
-      "typescript": {
-        "instructions": 3132183435,
-        "peak": 88359776,
-        "cpu_us": 366771,
-        "wall_us": 231801
+      "old": {
+        "instructions": 3115629178,
+        "peak": 85459784,
+        "cpu_us": 391492,
+        "wall_us": 238170
       }
     },
     "skills-update-dry": {
       "okra": {
-        "instructions": 290893131,
-        "peak": 26903248,
-        "cpu_us": 45499,
-        "wall_us": 19761,
-        "allocations": 94782,
-        "bytes": 33063288
+        "instructions": 283778848,
+        "peak": 26133152,
+        "cpu_us": 44635,
+        "wall_us": 19582,
+        "allocations": 95064,
+        "bytes": 33141752
       },
-      "typescript": {
-        "instructions": 4106769314,
-        "peak": 124470160,
-        "cpu_us": 525060,
-        "wall_us": 329484
+      "old": {
+        "instructions": 4045829563,
+        "peak": 124650384,
+        "cpu_us": 537835,
+        "wall_us": 290675
       }
     },
     "keys-get": {
       "okra": {
-        "instructions": 42842045,
-        "peak": 5243528,
-        "cpu_us": 4721,
-        "wall_us": 6329,
+        "instructions": 42508924,
+        "peak": 5046920,
+        "cpu_us": 4861,
+        "wall_us": 6724,
         "allocations": 871,
-        "bytes": 17104176
+        "bytes": 17102704
       },
-      "typescript": {
-        "instructions": 2912044656,
-        "peak": 87819104,
-        "cpu_us": 364262,
-        "wall_us": 220491
+      "old": {
+        "instructions": 2911426633,
+        "peak": 83215200,
+        "cpu_us": 377143,
+        "wall_us": 230016
       }
     },
     "schedule-list": {
       "okra": {
-        "instructions": 46249385,
-        "peak": 5374600,
-        "cpu_us": 4993,
-        "wall_us": 6531,
+        "instructions": 45800729,
+        "peak": 5210784,
+        "cpu_us": 5194,
+        "wall_us": 7053,
         "allocations": 2531,
-        "bytes": 17220408
+        "bytes": 17218936
       },
-      "typescript": {
-        "instructions": 2938680469,
-        "peak": 88245088,
-        "cpu_us": 366046,
-        "wall_us": 219057
+      "old": {
+        "instructions": 2934269454,
+        "peak": 84443952,
+        "cpu_us": 371569,
+        "wall_us": 227911
       }
     },
     "schedule-logs": {
       "okra": {
-        "instructions": 43051316,
-        "peak": 5325448,
-        "cpu_us": 4914,
-        "wall_us": 6641,
+        "instructions": 42995775,
+        "peak": 5145248,
+        "cpu_us": 4967,
+        "wall_us": 6570,
         "allocations": 895,
-        "bytes": 17156488
+        "bytes": 17155016
       },
-      "typescript": {
-        "instructions": 2916130304,
-        "peak": 87819080,
-        "cpu_us": 367012,
-        "wall_us": 223227
+      "old": {
+        "instructions": 2909642793,
+        "peak": 72188744,
+        "cpu_us": 347802,
+        "wall_us": 221046
       }
     },
     "counsel-dry": {
       "okra": {
-        "instructions": 42955606,
-        "peak": 5227144,
-        "cpu_us": 4268,
-        "wall_us": 6280,
+        "instructions": 42780531,
+        "peak": 5096072,
+        "cpu_us": 4675,
+        "wall_us": 6494,
         "allocations": 935,
-        "bytes": 17117888
+        "bytes": 17115536
       },
-      "typescript": {
-        "instructions": 2833645507,
-        "peak": 86999928,
-        "cpu_us": 329849,
-        "wall_us": 217985
+      "old": {
+        "instructions": 2795094991,
+        "peak": 82314056,
+        "cpu_us": 335679,
+        "wall_us": 210448
       }
     },
     "mcp": {
       "okra": {
-        "instructions": 47165833,
-        "peak": 5849736,
-        "cpu_us": 4525,
-        "wall_us": 5864,
+        "instructions": 47126372,
+        "peak": 5735048,
+        "cpu_us": 4843,
+        "wall_us": 6520,
         "allocations": 7616,
-        "bytes": 17671776
+        "bytes": 17670304
       }
     }
   }

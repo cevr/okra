@@ -30,18 +30,16 @@ export const option = (name: string, or: string) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? or;
 
 /**
- * What a row's runs say. Load only adds instructions and time, so those are the least of the runs.
- * The peak goes both ways, with how the runtime's threads fall, and a lucky low run is rare; the
- * lower quarter of 40 runs is the steadiest reading of it (bench/README.md has the spreads).
+ * What a row's runs say: the least of each number. Load adds instructions and time, and it raises
+ * most runs' peak but not the least one's (bench/README.md has the measure).
  */
 export function reading(rows: Row[]): Row {
-  const of = (metric: Metric, share: number) =>
-    rows.map((row) => row[metric]).toSorted((a, b) => a - b)[Math.floor(rows.length * share)]!;
+  const least = (metric: Metric) => Math.min(...rows.map((row) => row[metric]));
   return {
-    instructions: of("instructions", 0),
-    peak: of("peak", 0.25),
-    cpu_us: of("cpu_us", 0),
-    wall_us: of("wall_us", 0),
+    instructions: least("instructions"),
+    peak: least("peak"),
+    cpu_us: least("cpu_us"),
+    wall_us: least("wall_us"),
   };
 }
 

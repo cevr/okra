@@ -2,7 +2,6 @@
 // The bench builds for itself, so it never measures an old file that lies in bin/ or npm/.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { platforms } from "../scripts/release";
 
@@ -17,12 +16,11 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.once(signal, () => process.exit(1));
 
 /**
- * A scratch folder, removed at the process's exit. Its path has one length on every Mac, since
- * okra's work grows with it.
+ * A scratch folder, removed at the process's exit. Its path has one length whatever TMPDIR is,
+ * since okra's work grows with it.
  */
 export function scratchFolder(): string {
-  const base = join(realpathSync(tmpdir()), "okra-bench-");
-  const folder = mkdtempSync(base.padEnd(Math.max(base.length, 114), "x"));
+  const folder = mkdtempSync(join(realpathSync("/tmp"), "okra-bench-").padEnd(114, "x"));
   folders.push(folder);
   return folder;
 }

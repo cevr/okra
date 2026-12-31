@@ -133,7 +133,8 @@ export async function world(dir: string, twin: string): Promise<World> {
   }
   const env: Record<string, string> = {
     ...repos.gitEnv,
-    PATH: `${bin}:${repos.gitEnv.PATH}`,
+    // Not the caller's PATH: okra copies it and searches it, so its numbers would follow its length.
+    PATH: [bin, join(repos.dir, "bin"), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":"),
     HOME: home,
     SKILLS_DIR: join(dir, "skills"),
     GITHUB_TOKEN: "",
